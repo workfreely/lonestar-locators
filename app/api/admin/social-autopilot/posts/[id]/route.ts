@@ -710,6 +710,27 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       }
       patch.approved_at = new Date().toISOString()
       approvedNow = true
+      // ── THE ADMINISTRATOR'S APPROVAL IS THE REVIEW ────────────────────────────────────────
+      // Set by the platform owner, 25 Nov 2026: the administrator approves on behalf of every
+      // connected agent account, and an agent is not required to approve their own video a
+      // second time. Before this, a re-render set needs_review_at on an agent-owned post and
+      // only the agent's own decision endpoint cleared it, so an owner-driven change — a new
+      // overlay treatment across the library, say — parked every agent post until each agent
+      // happened to log in.
+      //
+      // WHAT THIS DOES NOT DO, deliberately. The trigger that raises the flag is untouched, so a
+      // change to an agent's video is still detected, still recorded with its reason, and still
+      // shown in the editor. The publish-time gate is untouched, so a post whose review is
+      // unresolved still cannot go out. The agent's own decide endpoint is untouched, so they can
+      // still approve or decline their own posts. What changes is only WHO can satisfy the
+      // review: an explicit administrator approval now counts as one, because that is what it is
+      // — somebody with authority looked at this specific rendered video and said yes.
+      //
+      // The cost is real and worth naming: an agent can now have a re-rendered video posted to
+      // their account without having seen it themselves. That is the owner's call to make about
+      // their own platform, and it is recorded here rather than left implicit in a cleared flag.
+      patch.needs_review_at = null
+      patch.needs_review_reason = null
     } else if (body.approved === false) {
       patch.approved_at = null
     }
