@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { OVERLAY_TEMPLATES } from "@/lib/social/composePost"
-import { OVERLAY_LAYER, OVERLAY_CANVAS, cssBlurRadiusForSigma, computeOverlayLayout } from "@/lib/social/overlaySpec"
+import { OVERLAY_TRACKING_LADDER_PX, OVERLAY_TRACKING_PREFERRED_PX, OVERLAY_TRACKING_MIN_PX, OVERLAY_LAYER, OVERLAY_CANVAS, cssBlurRadiusForSigma, computeOverlayLayout } from "@/lib/social/overlaySpec"
 import { buildOverlayLayerFilter, buildOverlayLayerArgs, buildVideoFilter, buildFfmpegArgs, buildDrawPlan, DELIVERY, type DrawItem } from "@/lib/social/renderVideo"
 import { RENDERER_VERSION } from "@/lib/social/renderSpec"
 import { safeAreaFor } from "@/lib/social/platformSafeArea"
@@ -32,6 +32,15 @@ ok("pure white letters at full opacity", /fontcolor=white/.test(G) && !/fontcolo
 // inter-letter gap, so it is only correct alongside the tracking that gives it back.
 ok("1.25px white stroke", OVERLAY_LAYER.strokePx === 1.25 && /bordercolor=white@1\.0/.test(G))
 ok("55% drop shadow", OVERLAY_LAYER.dropAlpha === 0.55)
+// The ladder is part of the approved treatment, not a tuning knob: the stroke only reads as
+// separated letters because the tracking gives back what it closes, so a silent change to either
+// end of this list changes the look. 0 is a deliberate last rung — see the constant.
+ok("the adaptive tracking ladder is 3 / 2.5 / 2 / 1.5 / 1 / 0.5 / 0",
+  OVERLAY_TRACKING_LADDER_PX.join(",") === "3,2.5,2,1.5,1,0.5,0")
+ok("…preferred is the widest and the floor is 0",
+  OVERLAY_TRACKING_PREFERRED_PX === 3 && OVERLAY_TRACKING_MIN_PX === 0)
+ok("…and it is strictly descending, so 'widest that fits' is the first match",
+  OVERLAY_TRACKING_LADDER_PX.every((v, i, a) => i === 0 || a[i - 1] > v))
 ok("4x supersampling", OVERLAY_LAYER.supersample === 4
   && G.includes(`s=${DELIVERY.w * 4}x${DELIVERY.h * 4}`)
   && new RegExp(`scale=${DELIVERY.w}:${DELIVERY.h}:flags=lanczos`).test(G))

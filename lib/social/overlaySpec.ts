@@ -218,7 +218,17 @@ export type OverlayTextStyle = {
 // ONE VALUE FOR THE WHOLE LOCKUP, not per line: a headline at +3px above a price line at +2px is
 // visibly inconsistent, and the lockup is one piece of typography. So the choice is made across
 // every line of every item in the render, and the widest rung that clears them all wins.
-export const OVERLAY_TRACKING_LADDER_PX = [3, 2.5, 2] as const
+// EXTENDED 25 Nov 2026, by the owner, to reach 0. The three-rung ladder bottomed out at +2px on
+// the preserved pricing hook — "Would you live here for $2,700/month?" is 36 characters that may
+// not be shortened, re-sized or wrapped, so on TikTok's 764px box every rung was still over and
+// the renderer had nothing left to try. The finer steps give it somewhere to go: that line now
+// takes +1.5px on a Reel and 0px on TikTok, and both land inside the margins.
+//
+// 0 IS A REAL RUNG, not a sentinel. At 0 the tracking gives nothing back against the 1.25px
+// stroke, so those letters sit as close as they did before any of this work — which is the honest
+// price of keeping the exact wording, the font size and the safe margin all at once, and it is
+// paid only on the lines that need it rather than across the library.
+export const OVERLAY_TRACKING_LADDER_PX = [3, 2.5, 2, 1.5, 1, 0.5, 0] as const
 export const OVERLAY_TRACKING_PREFERRED_PX = OVERLAY_TRACKING_LADDER_PX[0]
 export const OVERLAY_TRACKING_MIN_PX = OVERLAY_TRACKING_LADDER_PX[OVERLAY_TRACKING_LADDER_PX.length - 1]
 
