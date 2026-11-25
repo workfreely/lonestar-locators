@@ -1,6 +1,6 @@
 // TEMPLATE-AWARE CAPTION OPENERS — the Instagram caption's FIRST LINE varies by overlay template;
 // everything below it is unchanged. Run: npx tsx scripts/social/captionOpeners.test.ts
-import { captionOpener, buildCaption, buildTemplateHeadline, isGeneratedCaption, OVERLAY_TEMPLATES, type OverlayTemplate, type SourceMeta } from "@/lib/social/composePost"
+import { captionOpener, buildCaption, buildTemplateHeadline, buildTemplateHeadlineBase, isGeneratedCaption, OVERLAY_TEMPLATES, type OverlayTemplate, type SourceMeta } from "@/lib/social/composePost"
 import { PROPERTY_TYPES } from "@/lib/social/propertyTypes"
 
 let pass = 0, fail = 0
@@ -88,8 +88,16 @@ console.log("\nopeners reuse the canonical type + price formatters (no second fo
 {
   // T11 must match the approved Template 11 wording exactly, for every type, plus a full stop.
 
-  ok("T11 opener === the Template 11 headline + '.', for every property type",
-    PROPERTY_TYPES.every((pt) => captionOpener("hits_different", { ...SA, propertyType: pt }) === `${buildTemplateHeadline("hits_different", { ...SA, propertyType: pt })}.`))
+  // DELIBERATELY DECOUPLED, 25 Nov 2026. The opener still reuses the Template 11 phrase
+  // generator rather than restating the rule — but it reuses the BASE one, because the overlay
+  // revision ("These penthouses hit different") is an on-screen change and the caption was not
+  // approved to move. The assertion below this one is the proof that it did not: the caption is
+  // still the exact sentence it has always been.
+  ok("T11 opener === the BASE Template 11 headline + '.', for every property type",
+    PROPERTY_TYPES.every((pt) => captionOpener("hits_different", { ...SA, propertyType: pt }) === `${buildTemplateHeadlineBase("hits_different", { ...SA, propertyType: pt })}.`))
+  ok("…and the OVERLAY wording has moved away from it, which is the point",
+    PROPERTY_TYPES.some((pt) => buildTemplateHeadline("hits_different", { ...SA, propertyType: pt })
+      !== buildTemplateHeadlineBase("hits_different", { ...SA, propertyType: pt })))
   ok("T11 opener uses the approved Apartment/Studio 'These' wording",
     captionOpener("hits_different", { ...SA, propertyType: "Apartment" }) === "These apartments just hit different."
     && captionOpener("hits_different", { ...SA, propertyType: "Studio" }) === "These studios just hit different.")

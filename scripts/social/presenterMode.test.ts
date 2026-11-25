@@ -174,6 +174,11 @@ console.log("\nInstagram is TikTok's composition shifted up, and nothing else:")
   const shifted = JSON.parse(JSON.stringify(igL))
   shifted.headline.topPx += SHIFT
   shifted.detail.topPx += SHIFT
+  // `platform` is an identity tag on the layout, not geometry — it is what lets the CSS preview
+  // resolve the same adaptive tracking the renderer will. Two layouts that are a rigid
+  // translation of each other are still FOR different platforms, so it is normalised out here;
+  // every field that describes a pixel is still compared.
+  shifted.platform = ttL.platform
   ok("shifting it back down reproduces TikTok's layout EXACTLY — nothing else differs",
     JSON.stringify(shifted) === JSON.stringify(ttL))
 

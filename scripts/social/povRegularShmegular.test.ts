@@ -22,7 +22,8 @@ function ok(name: string, cond: boolean, detail = "") {
 
 const NEW = "pov_regular_shmegular" as OverlayTemplate
 const BASE = "pov_couple" as OverlayTemplate
-const HEADLINE = "POV: You ditched your regular shmegular apartment"
+// APPROVED 25 Nov 2026 — overlay wording only, and the approved spelling has the c.
+const HEADLINE = "Say goodbye to regular schmegular"
 const src = (mode: unknown = "starting_at", budgetRange: string | null = "1450") =>
   ({ market: "Dallas", propertyType: "Apartment", budgetRange, priceLabelMode: mode, special: null, amenities: null }) as never
 
@@ -100,8 +101,14 @@ ok("same headline→detail gap",
   Math.round(B.detail!.topPx - (B.headline.topPx + B.headline.fontPx)))
 const tx = overlayTextFor(NEW), tb = overlayTextFor(BASE)
 ok("identical text treatment (shadow, edge, tracking)", JSON.stringify(tx) === JSON.stringify(tb))
-ok("detail is one step below the headline, as T26 is",
-  L.headline.fontPx - L.detail!.fontPx === B.headline.fontPx - B.detail!.fontPx)
+// The two no longer share a delta, and the reason is worth keeping: both detail lines are still
+// 36px — the flat center-hook value — but the approved wording leaves this template's headline at
+// the 38px cap while POV Couple's longer sentence fits at 37px. The RULE both follow is unchanged
+// (detail = min(36, headline - 1)); the inputs diverged. Asserted on the rule, which is what the
+// test meant, rather than on a coincidence of two templates having been the same length.
+ok("detail follows the shared center-hook rule, as T26 does",
+  L.detail!.fontPx === Math.min(36, Math.max(20, L.headline.fontPx - 1))
+  && B.detail!.fontPx === Math.min(36, Math.max(20, B.headline.fontPx - 1)))
 
 // ── 4. HEADLINE ───────────────────────────────────────────────────────────────────────────────
 console.log("\nthe headline:")
@@ -177,8 +184,8 @@ for (const t of REGISTRY_BEFORE_T33 as OverlayTemplate[]) {
   if (JSON.stringify(overlayTextFor(t)) !== JSON.stringify(overlayTextFor(BASE)) && t !== "market_type") drift++
 }
 ok("no template gained an unexpected text treatment (only market_type differs, by design)", drift === 0, String(drift))
-ok("POV Couple's own headline is untouched",
-  buildTemplateHeadline(BASE, src()) === "POV: You just moved in with the love of your life")
+ok("POV Couple carries its own approved revision, not this one",
+  buildTemplateHeadline(BASE, src()) === "POV: You just moved in with your true love")
 ok("Roomie still computes its per-person split, not the shared price line",
   /per roomie$/.test(buildTemplateDetail("roomie" as OverlayTemplate, { ...(src() as object), propertyType: "Apartment" } as never) || "x") ||
   buildTemplateDetail("roomie" as OverlayTemplate, src()) === "")

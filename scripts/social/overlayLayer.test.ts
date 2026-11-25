@@ -27,7 +27,11 @@ const G = buildOverlayLayerFilter("/fonts/LibreBaskerville-Head.ttf", ITEMS)
 
 console.log("the approved treatment, exactly:")
 ok("pure white letters at full opacity", /fontcolor=white/.test(G) && !/fontcolor=white@/.test(G))
-ok("0.75px white stroke", OVERLAY_LAYER.strokePx === 0.75 && /bordercolor=white@1\.0/.test(G))
+// APPROVED 25 Nov 2026: 1.25px, with the 55% shadow and the adaptive tracking ladder. The three
+// were approved together and are asserted together — a stroke this heavy closes 2.5px of every
+// inter-letter gap, so it is only correct alongside the tracking that gives it back.
+ok("1.25px white stroke", OVERLAY_LAYER.strokePx === 1.25 && /bordercolor=white@1\.0/.test(G))
+ok("55% drop shadow", OVERLAY_LAYER.dropAlpha === 0.55)
 ok("4x supersampling", OVERLAY_LAYER.supersample === 4
   && G.includes(`s=${DELIVERY.w * 4}x${DELIVERY.h * 4}`)
   && new RegExp(`scale=${DELIVERY.w}:${DELIVERY.h}:flags=lanczos`).test(G))
@@ -61,7 +65,7 @@ ok(`every template lays out at one of ${sizeList.join(", ")}px — none of them 
 ok("the old em treatment rounds to a 1px halo at EVERY one of them (the defect, recorded)",
   sizeList.every((px) => Math.max(1, Math.round(0.03 * px)) === 1))
 ok("the new treatment is absolute, so it is the same at all of them",
-  sizeList.every(() => OVERLAY_LAYER.strokePx === 0.75 && OVERLAY_LAYER.dropSigmaPx === 2.2))
+  sizeList.every(() => OVERLAY_LAYER.strokePx === 1.25 && OVERLAY_LAYER.dropSigmaPx === 2.2))
 
 console.log("\nno template's layout moves:")
 let moved = 0, outside = 0
@@ -121,7 +125,7 @@ ok("the index is derived from the same input order buildFfmpegArgs emits",
 console.log("\nthe editor preview reads the renderer's numbers, not its own:")
 const PV = read("components/crm/social/PreviewOverlay.tsx")
 ok("it imports OVERLAY_LAYER", /OVERLAY_LAYER/.test(PV))
-ok("the stroke is the same 0.75px, painted under the fill as borderw is",
+ok("the stroke is the same OVERLAY_LAYER.strokePx, painted under the fill as borderw is",
   /WebkitTextStroke: `\$\{cq\(OVERLAY_LAYER\.strokePx\)\} #ffffff`/.test(PV) && /paintOrder: "stroke fill"/.test(PV))
 // Every length canvas-relative, like the font size. An absolute px stroke would be 0.75 SCREEN
 // pixels at any preview width — about 3.6x too heavy in a 300px-wide editor preview — which is

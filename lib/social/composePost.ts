@@ -361,7 +361,9 @@ export function captionOpener(template: OverlayTemplate, src: SourceMeta): strin
     case "pov_price": return city && price ? `POV: ${price} in ${city}.` : null
     // Reuses the approved Template 11 phrase generator verbatim ("These apartments just hit
     // different", "High-rises just hit different", …) rather than restating the rule here.
-    case "hits_different": return canonicalType ? `${buildTemplateHeadline("hits_different", src)}.` : null
+    // BASE, deliberately: the overlay revision ("These penthouses hit different") must not reach
+    // the caption, which keeps the approved caption sentence it has always had.
+    case "hits_different": return canonicalType ? `${buildTemplateHeadlineBase("hits_different", src)}.` : null
     case "trade_up": return moving && `${moving}It's time to trade up.`
     // Mirrors the on-video sentence rather than inventing a second voice for the same template.
     case "property_tour": return noun ? `Come tour this ${noun} with me.` : moving && `${moving}Come tour this one with me.`
@@ -404,7 +406,7 @@ export function captionOpener(template: OverlayTemplate, src: SourceMeta): strin
     case "real_living": return city && noun ? `Real ${noun} living in ${city}.` : null
     case "what_mo_gets_you": return city && price ? `${price} in ${city}.` : null
     // Identical to this template's own headline plus a full stop.
-    case "what_mo_gets_you_top": return city && price ? `${buildTemplateHeadline("what_mo_gets_you", src)}.` : null
+    case "what_mo_gets_you_top": return city && price ? `${buildTemplateHeadlineBase("what_mo_gets_you", src)}.` : null
   }
   return null
 }
@@ -1046,7 +1048,15 @@ function firstFeature(amenities: string | null | undefined): string {
 
 /** HERO headlines (T1/T3) are UPPERCASE {city} {type_plural}; CENTER-HOOK headlines (T2/T4/T5) are
  *  natural sentence-case hooks. Never the property name/area/notes — public-safe fields only. */
-export function buildTemplateHeadline(template: OverlayTemplate, src: SourceMeta): string {
+/**
+ * THE ORIGINAL GENERATED HEADLINE — the wording as it was before the 25 Nov 2026 overlay revision.
+ *
+ * It is still live, and not for history's sake: captionOpener builds two captions out of it, and
+ * the approved revision is an OVERLAY change only. Keeping the caption on this function is what
+ * makes "captions unchanged" structural rather than a promise — there is no path from the new
+ * wording into buildCaption at all.
+ */
+export function buildTemplateHeadlineBase(template: OverlayTemplate, src: SourceMeta): string {
   const canonicalType = normalizeToCanonical(clean(src.propertyType) || null)
   const noun = canonicalType ? propertyNoun(canonicalType) : "" // "high-rise" | "townhome" | …
   switch (template) {
@@ -1261,6 +1271,63 @@ export function buildTemplateHeadline(template: OverlayTemplate, src: SourceMeta
   }
 }
 
+/**
+ * THE APPROVED OVERLAY WORDING — 25 Nov 2026. OVERLAY TEXT ONLY.
+ *
+ * Eleven revisions, approved line by line after a measured review of all 34 templates. Every one
+ * of them takes its property noun from propertyNoun / propertyNounPlural, so the types stay
+ * DYNAMIC: a new property type gets the new sentence without a copy change here.
+ *
+ * WHAT THIS FUNCTION MAY NOT DO, because each was ruled out explicitly:
+ *   · it never shortens to fit — a line that still exceeds the safe box is reported, not trimmed
+ *   · it never changes a font size, adds a line, or moves anything: it returns words
+ *   · it never touches the two PRESERVED hooks, "Would you live here for {price}/month?" and
+ *     "What {price}/month gets you in {city}". They have no branch below, so there is no path
+ *   · it never reaches a caption. buildCaption and captionOpener call the BASE builder above
+ */
+export function buildTemplateHeadline(template: OverlayTemplate, src: SourceMeta): string {
+  const base = buildTemplateHeadlineBase(template, src)
+  const canonicalType = normalizeToCanonical(clean(src.propertyType) || null)
+  const noun = canonicalType ? propertyNoun(canonicalType) : ""
+  switch (template) {
+    case "affordable_luxury":
+      return "Luxury for less"
+    // The approved spelling has the c. The template ID keeps the old one — an ID is identity, and
+    // a saved post matches on it, so renaming it would orphan every post already stored as this
+    // template. Only the drawn words change.
+    case "pov_regular_shmegular":
+      return "Say goodbye to regular schmegular"
+    case "pov_couple":
+      return "POV: You just moved in with your true love"
+    // Five of the seven types ALREADY read "POV: You upgraded to a {type}" in the base table, so
+    // the approved pattern changes exactly one of them. Studio and Apartment keep "upgraded your
+    // studio/apartment": shorter than the pattern, and "upgraded TO a studio" reads as a downgrade.
+    case "pov_upgrade":
+    case "pov_price":
+      return canonicalType === "High-Rise" ? "POV: You upgraded to a high-rise" : base
+    case "next_property":
+      return noun ? `Your next ${noun}` : "Your next home"
+    case "real_living":
+      return canonicalType ? `Real ${canonicalType.toLowerCase()} living` : base
+    case "hits_different":
+      return canonicalType ? `These ${propertyNounPlural(canonicalType).toLowerCase()} hit different` : base
+    case "apartment_standards":
+      return "Your standards went up"
+    case "upgrade":
+      return "Life after the upgrade"
+    // PLAIN APARTMENT IS THE EXCLUSION, and the base builder already special-cases it for the same
+    // reason: "traded in your apartment for an apartment" is a non-statement. The compound
+    // "Industrial-Style Apartment" is a different destination and keeps the trade wording.
+    case "trade_up":
+      if (canonicalType === "Apartment") return "POV: You upgraded your apartment"
+      return `POV: You traded in your apartment for ${withArticle(noun || "home")}`
+    case "your_sign":
+      return noun ? `Your sign to get ${withArticle(noun)}` : base
+    default:
+      return base
+  }
+}
+
 /** Template detail (ONE line, " · "-joined). Derived from metadata per template; empty when the
  *  template has no detail or the needed values are missing (never fabricated). */
 export function buildTemplateDetail(template: OverlayTemplate, src: SourceMeta): string {
@@ -1423,7 +1490,11 @@ export function isGeneratedHeadline(text: string | null | undefined): boolean {
   for (const m of MARKETS_WITH_NULL) for (const pt of TYPES_WITH_NULL) {
     if (buildOverlayHeadline({ market: m, propertyType: pt }) === t) return true
     for (const tpl of OVERLAY_TEMPLATES) {
+      // BOTH wordings count as generated: posts approved before the 25 Nov overlay revision
+      // store the base sentence, and treating those as hand-written would make the editor refuse
+      // to regenerate them and would exclude them from any backfill.
       if (buildTemplateHeadline(tpl, { market: m, propertyType: pt }) === t) return true
+      if (buildTemplateHeadlineBase(tpl, { market: m, propertyType: pt }) === t) return true
     }
   }
   // LEGACY generated forms, kept recognized for exactly the reason the legacy "/mo" is above: a
@@ -1444,6 +1515,7 @@ export function isGeneratedHeadline(text: string | null | undefined): boolean {
     if (m) {
       for (const mk of MARKETS_WITH_NULL) for (const pt of TYPES_WITH_NULL) {
         if (buildTemplateHeadline("client_me", { market: mk, propertyType: pt }) === m[1]) return true
+        if (buildTemplateHeadlineBase("client_me", { market: mk, propertyType: pt }) === m[1]) return true
       }
     }
   }

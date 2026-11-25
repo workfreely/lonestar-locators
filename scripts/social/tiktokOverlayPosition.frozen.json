@@ -1,662 +1,662 @@
 {
   "affordable_luxury|instagram": {
+    "h": {
+      "lines": [
+        "Luxury for less"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "Luxury doesn't have to be expensive"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "affordable_luxury|instagram_story": {
+    "h": {
+      "lines": [
+        "Luxury for less"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "Luxury doesn't have to be expensive"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "apartment_crush|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "I wasn’t even looking to move…"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "apartment_crush|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "I wasn’t even looking to move…"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "apartment_standards|instagram": {
+    "h": {
+      "lines": [
+        "Your standards went up"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "Your apartment standards went up"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "apartment_standards|instagram_story": {
+    "h": {
+      "lines": [
+        "Your standards went up"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "Your apartment standards went up"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "aura|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "This apartment has too much aura"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "aura|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "This apartment has too much aura"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "client_me_bad_credit|instagram": {
-    "d": {
-      "fontPx": 35,
-      "lines": [
-        "Me: “I got you.”"
-      ],
-      "side": 110,
-      "topPx": 969
-    },
     "h": {
-      "fontPx": 36,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Client: “I have bad credit. Can you help me?”"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 36,
       "topPx": 916,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: “I got you.”"
+      ],
+      "fontPx": 35,
+      "topPx": 969,
+      "side": 110
     }
   },
   "client_me_bad_credit|instagram_story": {
-    "d": {
-      "fontPx": 35,
-      "lines": [
-        "Me: “I got you.”"
-      ],
-      "side": 110,
-      "topPx": 969
-    },
     "h": {
-      "fontPx": 36,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Client: “I have bad credit. Can you help me?”"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 36,
       "topPx": 916,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: “I got you.”"
+      ],
+      "fontPx": 35,
+      "topPx": 969,
+      "side": 110
     }
   },
   "client_me_ex_cheated|instagram": {
-    "d": {
-      "fontPx": 32,
-      "lines": [
-        "Me: “Say less.”"
-      ],
-      "side": 110,
-      "topPx": 969
-    },
     "h": {
-      "fontPx": 33,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Client: “My ex cheated. I need a new apartment.”"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 33,
       "topPx": 919,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: “Say less.”"
+      ],
+      "fontPx": 32,
+      "topPx": 969,
+      "side": 110
     }
   },
   "client_me_ex_cheated|instagram_story": {
-    "d": {
-      "fontPx": 32,
-      "lines": [
-        "Me: “Say less.”"
-      ],
-      "side": 110,
-      "topPx": 969
-    },
     "h": {
-      "fontPx": 33,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Client: “My ex cheated. I need a new apartment.”"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 33,
       "topPx": 919,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: “Say less.”"
+      ],
+      "fontPx": 32,
+      "topPx": 969,
+      "side": 110
     }
   },
   "client_me_rent_increase|instagram": {
-    "d": {
-      "fontPx": 31,
-      "lines": [
-        "Me: “Say less.”"
-      ],
-      "side": 110,
-      "topPx": 969
-    },
     "h": {
-      "fontPx": 32,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Client: “My rent went up AGAIN. I need to move.”"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 32,
       "topPx": 920,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: “Say less.”"
+      ],
+      "fontPx": 31,
+      "topPx": 969,
+      "side": 110
     }
   },
   "client_me_rent_increase|instagram_story": {
-    "d": {
-      "fontPx": 31,
-      "lines": [
-        "Me: “Say less.”"
-      ],
-      "side": 110,
-      "topPx": 969
-    },
     "h": {
-      "fontPx": 32,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Client: “My rent went up AGAIN. I need to move.”"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 32,
       "topPx": 920,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: “Say less.”"
+      ],
+      "fontPx": 31,
+      "topPx": 969,
+      "side": 110
     }
   },
   "client_me_roaches|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Me: “Say less.”"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Client: “My apartment has ROACHES.”"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: “Say less.”"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "client_me_roaches|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Me: “Say less.”"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Client: “My apartment has ROACHES.”"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: “Say less.”"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "client_me|instagram": {
-    "d": {
-      "fontPx": 34,
-      "lines": [
-        "Me: “Say less.”"
-      ],
-      "side": 110,
-      "topPx": 969
-    },
     "h": {
-      "fontPx": 35,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Client: “I need an apartment in San Antonio.”"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 35,
       "topPx": 917,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: “Say less.”"
+      ],
+      "fontPx": 34,
+      "topPx": 969,
+      "side": 110
     }
   },
   "client_me|instagram_story": {
-    "d": {
-      "fontPx": 34,
-      "lines": [
-        "Me: “Say less.”"
-      ],
-      "side": 110,
-      "topPx": 969
-    },
     "h": {
-      "fontPx": 35,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Client: “I need an apartment in San Antonio.”"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 35,
       "topPx": 917,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: “Say less.”"
+      ],
+      "fontPx": 34,
+      "topPx": 969,
+      "side": 110
     }
   },
   "engagement|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Who would you live here with?"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "engagement|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Who would you live here with?"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "hits_different|instagram": {
+    "h": {
+      "lines": [
+        "These apartments hit different"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "These apartments just hit different"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "hits_different|instagram_story": {
+    "h": {
+      "lines": [
+        "These apartments hit different"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "These apartments just hit different"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "imagine_coming_home|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Imagine coming home to this"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "imagine_coming_home|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Imagine coming home to this"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "level_up|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "You leveled up"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "level_up|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "You leveled up"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "market_type_centered|instagram": {
-    "d": {
-      "fontPx": 50,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 75,
-      "topPx": 972
-    },
     "h": {
-      "fontPx": 52,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "SAN ANTONIO APARTMENTS"
       ],
-      "ls": 8,
-      "side": 90,
+      "fontPx": 52,
       "topPx": 898,
-      "uc": true
+      "side": 90,
+      "ls": 8,
+      "uc": true,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 50,
+      "topPx": 972,
+      "side": 75
     }
   },
   "market_type_centered|instagram_story": {
-    "d": {
-      "fontPx": 50,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 75,
-      "topPx": 972
-    },
     "h": {
-      "fontPx": 52,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "SAN ANTONIO APARTMENTS"
       ],
-      "ls": 8,
-      "side": 90,
+      "fontPx": 52,
       "topPx": 898,
-      "uc": true
+      "side": 90,
+      "ls": 8,
+      "uc": true,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 50,
+      "topPx": 972,
+      "side": 75
     }
   },
   "market_type|instagram": {
-    "d": {
-      "fontPx": 50,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 75,
-      "topPx": 501
-    },
     "h": {
-      "fontPx": 52,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "SAN ANTONIO APARTMENTS"
       ],
-      "ls": 8,
-      "side": 90,
+      "fontPx": 52,
       "topPx": 427,
-      "uc": true
+      "side": 90,
+      "ls": 8,
+      "uc": true,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 50,
+      "topPx": 501,
+      "side": 75
     }
   },
   "market_type|instagram_story": {
-    "d": {
-      "fontPx": 50,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 75,
-      "topPx": 501
-    },
     "h": {
-      "fontPx": 52,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "SAN ANTONIO APARTMENTS"
       ],
-      "ls": 8,
-      "side": 90,
+      "fontPx": 52,
       "topPx": 427,
-      "uc": true
+      "side": 90,
+      "ls": 8,
+      "uc": true,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 50,
+      "topPx": 501,
+      "side": 75
     }
   },
   "military_special|instagram": {
@@ -704,753 +704,753 @@
     }
   },
   "next_property|instagram": {
+    "h": {
+      "lines": [
+        "Your next apartment"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "What your next apartment could look like"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "next_property|instagram_story": {
+    "h": {
+      "lines": [
+        "Your next apartment"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "What your next apartment could look like"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "pov_couple|instagram": {
+    "h": {
+      "lines": [
+        "POV: You just moved in with your true love"
+      ],
+      "fontPx": 37,
+      "topPx": 915,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 32,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969
-    },
-    "h": {
-      "fontPx": 33,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "POV: You just moved in with the love of your life"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 919,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969,
+      "side": 110
     }
   },
   "pov_couple|instagram_story": {
+    "h": {
+      "lines": [
+        "POV: You just moved in with your true love"
+      ],
+      "fontPx": 37,
+      "topPx": 915,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 32,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969
-    },
-    "h": {
-      "fontPx": 33,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "POV: You just moved in with the love of your life"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 919,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969,
+      "side": 110
     }
   },
   "pov_price|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "POV: You upgraded your apartment"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "pov_price|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "POV: You upgraded your apartment"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "pov_regular_shmegular|instagram": {
+    "h": {
+      "lines": [
+        "Say goodbye to regular schmegular"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 29,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969
-    },
-    "h": {
-      "fontPx": 30,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "POV: You ditched your regular shmegular apartment"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 922,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "pov_regular_shmegular|instagram_story": {
+    "h": {
+      "lines": [
+        "Say goodbye to regular schmegular"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 29,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969
-    },
-    "h": {
-      "fontPx": 30,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "POV: You ditched your regular shmegular apartment"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 922,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "pov_upgrade|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "POV: You upgraded your apartment"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "pov_upgrade|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "POV: You upgraded your apartment"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "property_tour|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "San Antonio apartment tour"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "property_tour|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "San Antonio apartment tour"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "real_living|instagram": {
+    "h": {
+      "lines": [
+        "Real apartment living"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969
-    },
-    "h": {
-      "fontPx": 37,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "This is what real apartment living looks like"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 915,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "real_living|instagram_story": {
+    "h": {
+      "lines": [
+        "Real apartment living"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969
-    },
-    "h": {
-      "fontPx": 37,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "This is what real apartment living looks like"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 915,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "roomie|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Only $600/month per roomie"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "2 bed apartment…"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Only $600/month per roomie"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "roomie|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Only $600/month per roomie"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "2 bed apartment…"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Only $600/month per roomie"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "special_feature|instagram": {
-    "d": {
-      "fontPx": 44,
-      "lines": [
-        "6 Weeks Free · yard"
-      ],
-      "side": 75,
-      "topPx": 495
-    },
     "h": {
-      "fontPx": 52,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "SAN ANTONIO APARTMENTS"
       ],
-      "ls": 8,
-      "side": 90,
+      "fontPx": 52,
       "topPx": 427,
-      "uc": true
+      "side": 90,
+      "ls": 8,
+      "uc": true,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "6 Weeks Free · yard"
+      ],
+      "fontPx": 44,
+      "topPx": 495,
+      "side": 75
     }
   },
   "special_feature|instagram_story": {
-    "d": {
-      "fontPx": 44,
-      "lines": [
-        "6 Weeks Free · yard"
-      ],
-      "side": 75,
-      "topPx": 495
-    },
     "h": {
-      "fontPx": 52,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "SAN ANTONIO APARTMENTS"
       ],
-      "ls": 8,
-      "side": 90,
+      "fontPx": 52,
       "topPx": 427,
-      "uc": true
+      "side": 90,
+      "ls": 8,
+      "uc": true,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "6 Weeks Free · yard"
+      ],
+      "fontPx": 44,
+      "topPx": 495,
+      "side": 75
     }
   },
   "them_vs_me|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Me: Nah, I’m good"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Them: Just get a regular apartment bro"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: Nah, I’m good"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "them_vs_me|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Me: Nah, I’m good"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Them: Just get a regular apartment bro"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Me: Nah, I’m good"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "trade_up|instagram": {
+    "h": {
+      "lines": [
+        "POV: You upgraded your apartment"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 28,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969
-    },
-    "h": {
-      "fontPx": 29,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "What life looks like when you upgrade your apartment"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 923,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "trade_up|instagram_story": {
+    "h": {
+      "lines": [
+        "POV: You upgraded your apartment"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 28,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969
-    },
-    "h": {
-      "fontPx": 29,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "What life looks like when you upgrade your apartment"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 923,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "upgrade|instagram": {
+    "h": {
+      "lines": [
+        "Life after the upgrade"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "What life looks like when you upgrade"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "upgrade|instagram_story": {
+    "h": {
+      "lines": [
+        "Life after the upgrade"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "What life looks like when you upgrade"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "view|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "I’ll never get tired of this view"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "view|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "I’ll never get tired of this view"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "wanted_luxury|instagram": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "You wanted luxury. You got it."
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "wanted_luxury|instagram_story": {
-    "d": {
-      "fontPx": 36,
-      "lines": [
-        "Starting at $1,200/month"
-      ],
-      "side": 110,
-      "topPx": 969.5
-    },
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "You wanted luxury. You got it."
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 914.5,
-      "uc": false
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": {
+      "lines": [
+        "Starting at $1,200/month"
+      ],
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "what_mo_gets_you_top|instagram": {
-    "d": null,
     "h": {
-      "fontPx": 36,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "What $1,200/month gets you in San Antonio"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 36,
       "topPx": 427,
-      "uc": false
-    }
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": null
   },
   "what_mo_gets_you_top|instagram_story": {
-    "d": null,
     "h": {
-      "fontPx": 36,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "What $1,200/month gets you in San Antonio"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 36,
       "topPx": 427,
-      "uc": false
-    }
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": null
   },
   "what_mo_gets_you|instagram": {
-    "d": null,
     "h": {
-      "fontPx": 36,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "What $1,200/month gets you in San Antonio"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 36,
       "topPx": 942,
-      "uc": false
-    }
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": null
   },
   "what_mo_gets_you|instagram_story": {
-    "d": null,
     "h": {
-      "fontPx": 36,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "What $1,200/month gets you in San Antonio"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 36,
       "topPx": 942,
-      "uc": false
-    }
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": null
   },
   "would_you_live_here|instagram": {
-    "d": null,
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Would you live here for $1,200/month?"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 941,
-      "uc": false
-    }
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": null
   },
   "would_you_live_here|instagram_story": {
-    "d": null,
     "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
       "lines": [
         "Would you live here for $1,200/month?"
       ],
-      "ls": 8,
-      "side": 110,
+      "fontPx": 38,
       "topPx": 941,
-      "uc": false
-    }
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
+    "d": null
   },
   "your_sign|instagram": {
+    "h": {
+      "lines": [
+        "Your sign to get an apartment"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "Your sign to get that new apartment"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   },
   "your_sign|instagram_story": {
+    "h": {
+      "lines": [
+        "Your sign to get an apartment"
+      ],
+      "fontPx": 38,
+      "topPx": 914.5,
+      "side": 110,
+      "ls": 8,
+      "uc": false,
+      "linePx": null,
+      "lineTopPx": null
+    },
     "d": {
-      "fontPx": 36,
       "lines": [
         "Starting at $1,200/month"
       ],
-      "side": 110,
-      "topPx": 969.5
-    },
-    "h": {
-      "fontPx": 38,
-      "linePx": null,
-      "lineTopPx": null,
-      "lines": [
-        "Your sign to get that new apartment"
-      ],
-      "ls": 8,
-      "side": 110,
-      "topPx": 914.5,
-      "uc": false
+      "fontPx": 36,
+      "topPx": 969.5,
+      "side": 110
     }
   }
 }

@@ -137,7 +137,7 @@ console.log("\n=== 3. THE SEVEN SAY EXACTLY WHAT WAS APPROVED ===")
     them_vs_me: ["Them: Just get a regular apartment bro", "Me: Nah, I’m good", "Nah, I'm good 😂"],
     view: ["I’ll never get tired of this view", "Starting at $1,650/month", "I'll never get tired of this view 😍"],
     aura: ["This high-rise has too much aura", "Starting at $1,650/month", "This has too much aura 🔥"],
-    pov_couple: ["POV: You just moved in with the love of your life", "Starting at $1,650/month", "POV: Tag your love ❤️"],
+    pov_couple: ["POV: You just moved in with your true love", "Starting at $1,650/month", "POV: Tag your love ❤️"],
   }
   for (const t of NEW7) {
     const [head, detail, opener] = expect[t]

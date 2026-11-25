@@ -8,8 +8,10 @@ import { execFile } from "node:child_process"
 import { promises as fs } from "node:fs"
 import path from "node:path"
 import os from "node:os"
-import { OVERLAY_TEXT, OVERLAY_LAYER, computeOverlayLayout, overlayTextFor, presenterCompositionPlatform, type OverlayLayout, type OverlayFace, type OverlayTextStyle } from "@/lib/social/overlaySpec"
+import { OVERLAY_TEXT, OVERLAY_LAYER, OVERLAY_TRACKING_PREFERRED_PX, chooseTrackingPx, computeOverlayLayout, overlayTextFor, presenterCompositionPlatform, type OverlayLayout, type OverlayFace, type OverlayTextStyle } from "@/lib/social/overlaySpec"
 import { DELIVERY_SIZE } from "@/lib/social/deliverySize"
+import { safeAreaFor } from "@/lib/social/platformSafeArea"
+import { GLYPH_UNITS_PER_EM, GLYPH_Y_MAX, glyphAdvance, trackedLineWidthPx } from "@/lib/social/overlayGlyphMetrics"
 import { buildPresenterFilter, buildPresenterPlan, decoderForPresenterClip, type PresenterPlan } from "@/lib/social/presenterSpec"
 import { trimPresenterClip } from "@/lib/social/presenterTrim"
 
@@ -53,7 +55,18 @@ export type RenderInput = {
 // One drawtext item: pre-wrapped text file + its font size, top Y (canvas px), line spacing, and an
 // OPTIONAL per-item font path, chosen from the block's `face`. Falls back to the
 // buildVideoFilter fontPath when omitted.
-export type DrawItem = { file: string; fontPx: number; topPx: number; lineSpacing: number; font?: string }
+export type DrawItem = {
+  file: string; fontPx: number; topPx: number; lineSpacing: number; font?: string
+  /** The same text the file holds. Needed only by the TRACKED path, which positions each glyph
+   *  itself and therefore has to know what the glyphs are. The untracked path still uses `file`. */
+  text?: string
+}
+
+/** What the tracked path needs that the untracked one does not: how much to add between glyphs,
+ *  and somewhere to get a one-character text file per distinct character (drawtext takes text from
+ *  a file here for the same reason the untracked path does — so no character has to survive
+ *  filtergraph escaping). */
+export type TrackingPlan = { px: number; charFile: (ch: string) => string }
 
 // FFmpeg filter path escaping: backslash-escape ':' and '\' inside filtergraph option values.
 function escFilterPath(p: string): string {
@@ -144,22 +157,64 @@ export function buildOverlayLayerFilter(
   fontPath: string,
   items: readonly DrawItem[],
   layer: typeof OVERLAY_LAYER = OVERLAY_LAYER,
+  /** Omit for the historical untracked graph. Supplied, every item that carries its `text` is
+   *  drawn glyph by glyph with `px` of tracking between characters. */
+  tracking: TrackingPlan | null = null,
 ): string {
   const SS = layer.supersample
   const W = DELIVERY.w * SS, H = DELIVERY.h * SS
   const graph: string[] = [`color=c=#00000000:s=${W}x${H}:d=1,format=rgba[ss0]`]
   let label = "ss0"
-  items.forEach((it, i) => {
-    const next = `ss${i + 1}`
+  let n = 0
+  items.forEach((it) => {
     const font = escFilterPath(it.font ?? fontPath)
-    // borderw with a WHITE bordercolor. drawtext's text_w excludes the border, so centring,
-    // advance widths, line spacing and wrap are all exactly what they were.
-    graph.push(
-      `[${label}]drawtext=fontfile='${font}':textfile='${escFilterPath(it.file)}':fontcolor=white:fontsize=${it.fontPx * SS}` +
-        `:line_spacing=${it.lineSpacing * SS}:borderw=${Math.round(layer.strokePx * SS)}:bordercolor=white@1.0` +
-        `:x=(w-text_w)/2:y=${Math.round(it.topPx * SS)}[${next}]`,
-    )
-    label = next
+    const border = Math.round(layer.strokePx * SS)
+    if (!tracking || it.text === undefined) {
+      // UNTRACKED — the original single drawtext per item, byte for byte. Every existing caller
+      // that passes no tracking plan still gets exactly the filter it got before, which is what
+      // keeps the editor preview, the tests and any other consumer unchanged.
+      const next = `ss${++n}`
+      graph.push(
+        `[${label}]drawtext=fontfile='${font}':textfile='${escFilterPath(it.file)}':fontcolor=white:fontsize=${it.fontPx * SS}` +
+          `:line_spacing=${it.lineSpacing * SS}:borderw=${border}:bordercolor=white@1.0` +
+          `:x=(w-text_w)/2:y=${Math.round(it.topPx * SS)}[${next}]`,
+      )
+      label = next
+      return
+    }
+    // TRACKED — one drawtext per glyph, because drawtext has no letter-spacing parameter and
+    // never has. Positioning is done here instead: the pen starts at the centred left edge and
+    // advances by the glyph's own advance plus the tracking, so the spacing is added BETWEEN
+    // characters and never after the last one.
+    const fs = it.fontPx * SS
+    const extra = tracking.px * SS
+    it.text.split("\n").forEach((line, li) => {
+      const chars = [...line]
+      const total = trackedLineWidthPx(line, it.fontPx, tracking.px) * SS
+      let x = (W - total) / 2
+      // Line spacing is applied here rather than by drawtext, which only knows about it inside a
+      // single multi-line run — and there are no multi-line runs left on this path.
+      const y = Math.round((it.topPx + li * (it.fontPx + it.lineSpacing)) * SS)
+      // THE BASELINE. A one-character drawtext box is that character's own ascent, so without this
+      // every glyph would sit at its own height and the word would climb and fall. Each glyph is
+      // pushed down by the difference between the tallest glyph on the line and its own.
+      const inked = chars.filter((c) => c.trim())
+      const runYMax = inked.length ? Math.max(...inked.map((c) => GLYPH_Y_MAX[c] ?? 0)) : 0
+      for (const ch of chars) {
+        const adv = (glyphAdvance(ch) * fs) / GLYPH_UNITS_PER_EM
+        if (ch.trim()) {
+          const drop = ((runYMax - (GLYPH_Y_MAX[ch] ?? runYMax)) * fs) / GLYPH_UNITS_PER_EM
+          const next = `ss${++n}`
+          graph.push(
+            `[${label}]drawtext=fontfile='${font}':textfile='${escFilterPath(tracking.charFile(ch))}'` +
+              `:fontcolor=white:fontsize=${fs}:borderw=${border}:bordercolor=white@1.0` +
+              `:x=${Math.round(x)}:y=${Math.round(y + drop)}[${next}]`,
+          )
+          label = next
+        }
+        x += adv + extra
+      }
+    })
   })
   graph.push(`[${label}]scale=${DELIVERY.w}:${DELIVERY.h}:flags=lanczos,format=rgba,split=3[tx][shd][lft]`)
   // Recolour to black keeping the alpha, blur the ALPHA only (planes=8), then dim it.
@@ -632,8 +687,42 @@ export async function renderReel(ffmpegPath: string, input: RenderInput): Promis
     await fs.writeFile(file, it.text, "utf8")
     // ONE face for every block. There is no per-item font choice to make any more — OverlayFace has
     // a single member — so there is no branch here for a wrong face to slip through.
-    items.push({ file, fontPx: it.fontPx, topPx: it.topPx, lineSpacing: it.lineSpacing, font: input.fontPath })
+    items.push({ file, text: it.text, fontPx: it.fontPx, topPx: it.topPx, lineSpacing: it.lineSpacing, font: input.fontPath })
   }
+
+  // ── ADAPTIVE LETTER SPACING ────────────────────────────────────────────────────────────────
+  // Chosen ONCE for the whole lockup, against THIS platform's text box — the Reel box is 860px
+  // and TikTok's is 764px, so the same copy can earn +3px on one surface and +2.5px on the other,
+  // and they are separate renders anyway.
+  //
+  // When nothing on the ladder fits, the render still happens at the minimum approved spacing and
+  // the line is LOGGED as an exception. It is deliberately not rescued by shrinking the font or
+  // wrapping the line: both were ruled out, and a renderer that quietly overrules an approved
+  // setting is worse than one that reports it cannot meet it.
+  const safeW = safeAreaFor(input.platform ?? "instagram").text.w
+  const trackedLines = items.flatMap((it) =>
+    (it.text ?? "").split("\n").filter((l) => l.trim()).map((text) => ({ text, fontPx: it.fontPx })))
+  const tracking = trackedLines.length ? chooseTrackingPx(trackedLines, safeW) : { px: OVERLAY_TRACKING_PREFERRED_PX, fits: true }
+  if (!tracking.fits) {
+    const worst = trackedLines
+      .map((l) => ({ ...l, w: trackedLineWidthPx(l.text, l.fontPx, tracking.px) }))
+      .filter((l) => l.w > safeW)
+      .sort((a, b) => b.w - a.w)[0]
+    console.warn(`[overlay] tracking floor reached at +${tracking.px}px on ${input.platform ?? "instagram"}: ` +
+      `"${worst?.text ?? ""}" is ${Math.round(worst?.w ?? 0)}px against the ${safeW}px box — rendered, flagged for review`)
+  }
+  // One file per DISTINCT character, reused across every glyph that needs it, so a long lockup
+  // writes a few dozen tiny files rather than one per letter drawn.
+  const charFiles = new Map<string, string>()
+  for (const it of items) {
+    for (const ch of it.text ?? "") {
+      if (!ch.trim() || charFiles.has(ch)) continue
+      const f = path.join(input.workDir, `g${charFiles.size}.txt`)
+      await fs.writeFile(f, ch, "utf8")
+      charFiles.set(ch, f)
+    }
+  }
+  const trackingPlan: TrackingPlan = { px: tracking.px, charFile: (ch) => charFiles.get(ch)! }
   // The traced static binary can lose its exec bit in the serverless bundle — restore it. Must come
   // before any probe, because probing runs the same binary.
   try {
@@ -768,7 +857,7 @@ export async function renderReel(ffmpegPath: string, input: RenderInput): Promis
   if (items.length > 0) {
     overlayPath = path.join(input.workDir, "overlay-layer.png")
     const layerArgs = buildOverlayLayerArgs({
-      filter: buildOverlayLayerFilter(input.fontPath, items),
+      filter: buildOverlayLayerFilter(input.fontPath, items, OVERLAY_LAYER, trackingPlan),
       outputPath: overlayPath,
     })
     await new Promise<void>((resolve, reject) => {

@@ -43,7 +43,7 @@ ok("layout family is hero", templateFamily("market_type_centered") === "hero")
 }
 
 console.log("\nFinal template — Your Apartment Standards: EXACT Upgrade variant:")
-ok("headline is the fixed copy", buildTemplateHeadline("apartment_standards", meta) === "Your apartment standards went up")
+ok("headline is the fixed copy", buildTemplateHeadline("apartment_standards", meta) === "Your standards went up")
 ok("detail uses the shared special+price logic (same as Upgrade)", buildTemplateDetail("apartment_standards", meta) === buildTemplateDetail("upgrade", meta))
 ok("detail is Starting at price", buildTemplateDetail("apartment_standards", meta) === "Starting at $1,450/month")
 ok("layout family is center_hook_detail (same as Upgrade)", templateFamily("apartment_standards") === "center_hook_detail")
