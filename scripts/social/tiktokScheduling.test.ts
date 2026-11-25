@@ -106,8 +106,13 @@ console.log("\n=== 4. DUPLICATE SAFETY — TWO CLAIMS, BOTH CONDITIONAL ===")
 
 console.log("\n=== 5. ONLY EXISTING COLUMNS — NO MIGRATION IS REQUIRED ===")
 {
+  // published_render_version is as pre-existing as the rest — the native Instagram worker has
+  // written it since it was added. This worker started writing it on 25 Nov 2026, so that a
+  // published TikTok row records WHICH render went out; before that the column was null on every
+  // TikTok and Buffer publish and the question could only be answered from storage mtimes.
+  // No migration: the column already exists. (markPublished)
   const EXISTING = ["status", "external_post_id", "publish_attempted_at", "media_publish_claimed_at",
-    "published_at", "error_message", "updated_at"]
+    "published_at", "published_render_version", "error_message", "updated_at"]
   const written = [...WORKER.matchAll(/\.update\(\{([^}]*)\}/g)]
     .flatMap((m) => [...m[1].matchAll(/(\w+):/g)].map((x) => x[1]))
   const unknown = [...new Set(written)].filter((c) => !EXISTING.includes(c))

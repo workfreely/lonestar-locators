@@ -321,11 +321,7 @@ async function run(req: NextRequest) {
       if (!rowTok) { result.pending++; continue }
       const status = await fetchTikTokPostStatus(rowTok.accessToken, String(r.external_post_id))
       if (status.status === "PUBLISH_COMPLETE") {
-        await supabaseAdmin.from("social_posts").update({
-          status: "published",
-          published_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        }).eq("id", r.id as string)
+        await markPublished(String(r.id))
         result.reconciled++
       } else if (status.status === "FAILED") {
         await markFailed(String(r.id), status.fail_reason ?? "TikTok reported FAILED")
@@ -622,11 +618,7 @@ async function run(req: NextRequest) {
       await uploadTikTokVideoSingleChunk(uploadUrl, bytes)
       const status = await fetchTikTokPostStatus(postTok.accessToken, publishId)
       if (status.status === "PUBLISH_COMPLETE") {
-        await supabaseAdmin.from("social_posts").update({
-          status: "published",
-          published_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        }).eq("id", postId)
+        await markPublished(postId)
         result.published++
       } else if (status.status === "FAILED") {
         await markFailed(postId, status.fail_reason ?? "TikTok reported FAILED")
@@ -663,6 +655,34 @@ async function markFailed(postId: string, reason: string) {
     .from("social_posts")
     .update({ status: "needs_attention", error_message: reason, media_publish_claimed_at: null, updated_at: new Date().toISOString() })
     .eq("id", postId)
+}
+
+/**
+ * Mark a row published — AND record which render went out.
+ *
+ * published_render_version is the only record of WHICH video a published row actually posted.
+ * render_version keeps moving (a re-render, a new overlay treatment, an edited headline all bump
+ * it), so without this the row cannot afterwards answer "did this publish the approved
+ * typography?" — on 2026-11-25 four of six posts in the 13:30Z slot were unattributable from the
+ * row and had to be established from storage mtimes instead.
+ *
+ * The native Instagram worker has always written it; this worker and the Buffer worker never did.
+ * It lives in a helper rather than at each of the two call sites so a third one cannot be added
+ * without it — the stamp is part of marking a row published, not an extra step to remember.
+ *
+ * NON-FATAL: a failed read leaves the version null, exactly as it was before, and the row is
+ * still recorded published. Bookkeeping must never cost us the publish record itself.
+ */
+async function markPublished(postId: string) {
+  const { data } = await supabaseAdmin
+    .from("social_posts").select("render_version").eq("id", postId).maybeSingle()
+  const version = (data?.render_version as number | null | undefined) ?? null
+  await supabaseAdmin.from("social_posts").update({
+    status: "published",
+    published_at: new Date().toISOString(),
+    published_render_version: version,
+    updated_at: new Date().toISOString(),
+  }).eq("id", postId)
 }
 
 /**

@@ -922,11 +922,31 @@ async function recordOutcome(
 
   const outcome = bufferOutcomeFor(snap.status, snap.errorMessage)
   if (outcome.kind === "published") {
+    // ── WHICH RENDER WENT OUT ──────────────────────────────────────────────────────────────
+    // published_render_version is the only record of WHICH video a published row actually
+    // posted. render_version keeps moving — a re-render, a new overlay treatment, an edited
+    // headline all bump it — so after the fact the row alone cannot answer "did this publish
+    // the approved typography?" without it.
+    //
+    // The native Instagram worker has always written it. This one never did, and neither did
+    // the TikTok worker, so every Buffer-routed and TikTok publish carried a null: on
+    // 2026-11-25 four of the six posts in the 13:30Z slot were unattributable from the row and
+    // had to be established from storage mtimes instead.
+    //
+    // READ HERE RATHER THAN PASSED IN, on purpose. Both call sites have the row, but a third
+    // one added later would not have to remember — the stamp belongs to recording the outcome,
+    // which is this function's whole job. One small read per successful publish, not per poll.
+    //
+    // NON-FATAL: a failed read must never cost us the publish record itself. The row is marked
+    // published either way and the version is simply left null, exactly as it was before.
+    const { data: ver } = await supabaseAdmin
+      .from("social_posts").select("render_version").eq("id", postId).maybeSingle()
     await supabaseAdmin
       .from("social_posts")
       .update({
         status: "published",
         published_at: snap.sentAt ?? new Date().toISOString(),
+        published_render_version: (ver as { render_version: number | null } | null)?.render_version ?? null,
         updated_at: new Date().toISOString(),
       })
       .eq("id", postId)
