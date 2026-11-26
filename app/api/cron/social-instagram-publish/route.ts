@@ -26,6 +26,7 @@ import {
   readAutoPosting, isEligibleAfterResume, isWithinLatenessWindow,
   AUTO_POSTING_FALLBACK, type AutoPostingSettings,
 } from "@/lib/social/autoPosting"
+import { pausedConnectionIds, latenessFloorIso, inList, NO_SUCH_CONNECTION } from "@/lib/social/publishQueue"
 import { DESTINATIONS, isSocialDestination, destinationFromLegacyPlatform } from "@/lib/social/destinations"
 import { parseMarketRestriction, marketRestrictionViolation } from "@/lib/social/marketRestriction"
 // THE PARTITION between this worker and social-buffer-publish. One predicate, asked by both, so
@@ -257,12 +258,18 @@ async function run(req: NextRequest) {
   }
 
   // ── 1) SELECT due posts ────────────────────────────────────────────────────────────────────
+  // A paused destination's row is refused below and would hold a slot on every run until someone
+  // resumes the account — see lib/social/publishQueue.ts. Excluded here, refused there.
+  const pausedConns = await pausedConnectionIds(supabaseAdmin)
   const { data: due, error: dueErr } = await supabaseAdmin
     .from("social_posts")
     .select("id, destination, follows_post_id, needs_review_at, needs_review_reason, owner_user_id, connection_id, scheduled_at, approved_at, caption, hashtags, social_special, overlay_template, cover_thumb_offset_ms, cover_storage_path, render_status, rendered_storage_path, render_version, source_content_id, source:source_content_id(market, property_type, special, budget_range, amenities, available_to_agents, personal_agent_user_id), destination_connection:connection_id(agent_user_id, owner_user_id), render:render_id(identity_state, identity_owner_user_id)")
     .eq("platform", "instagram")
     .eq("status", "scheduled")
     .lte("scheduled_at", now)
+    // A slot spent on a row already past the lateness window is a slot an eligible post needed —
+    // see lib/social/publishQueue.ts. isWithinLatenessWindow below is unchanged and still decides.
+    .gte("scheduled_at", latenessFloorIso())
     .is("external_post_id", null)
     // APPROVAL. The last line of defence and the broadest: whatever route put a row into
     // status='scheduled' — the editor, auto-placement, a recurring rule, the autopilot, or a hand
@@ -273,6 +280,11 @@ async function run(req: NextRequest) {
     // its slot — held, not cancelled, not reverted, not deleted — and publishes normally once the
     // review state is cleared by a re-render or an explicit review. Change-driven, never
     // age-driven: nothing here looks at how old a post or its source data is.
+    // Paused destinations, excluded in one unbroken chain: reassigning the builder makes
+    // supabase-js's inferred type recurse past the compiler's limit on this literal select. The
+    // sentinel keeps the list non-empty, which `in ()` requires, and matches no row — so an
+    // unreadable pause list (null) narrows nothing and the in-code gate below still refuses them.
+    .not("connection_id", "in", inList([...(pausedConns ?? []), NO_SUCH_CONNECTION]))
     .order("scheduled_at", { ascending: true })
     .limit(MAX_PER_RUN)
   // A filtered-out post would otherwise vanish from every signal this worker produces, so the held

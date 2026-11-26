@@ -19,6 +19,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin"
 import { shouldHoldForReview, publishHoldEnabled, publishHoldDecision } from "@/lib/social/publishHold"
 import { isAgentOwnedPost, effectiveAgent } from "@/lib/social/agentIdentity"
 import { readAutoPosting, isEligibleAfterResume, isWithinLatenessWindow } from "@/lib/social/autoPosting"
+import { latenessFloorIso } from "@/lib/social/publishQueue"
 import { DESTINATIONS, isSocialDestination } from "@/lib/social/destinations"
 import { renderRefusalFor, REFUSAL_MESSAGE, type RenderIdentityState } from "@/lib/social/renderAuthorization"
 import { parseMarketRestriction, marketRestrictionViolation } from "@/lib/social/marketRestriction"
@@ -345,6 +346,8 @@ async function run(req: NextRequest) {
     .eq("destination", "tiktok_video")
     .eq("status", "scheduled")
     .lte("scheduled_at", nowIso)
+    .gte("scheduled_at", latenessFloorIso())
+    .not("approved_at", "is", null)
     .is("external_post_id", null)
     .order("scheduled_at", { ascending: true })
     .limit(MAX_PER_RUN)

@@ -19,6 +19,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin"
 import { shouldHoldForReview, publishHoldEnabled, publishHoldDecision } from "@/lib/social/publishHold"
 import { isAgentOwnedPost } from "@/lib/social/agentIdentity"
 import { readAutoPosting, isEligibleAfterResume, isWithinLatenessWindow } from "@/lib/social/autoPosting"
+import { pausedConnectionIds, latenessFloorIso, inList } from "@/lib/social/publishQueue"
 import { DESTINATIONS, isSocialDestination } from "@/lib/social/destinations"
 import { renderRefusalFor, REFUSAL_MESSAGE, type RenderIdentityState } from "@/lib/social/renderAuthorization"
 import { marketRestrictionViolation, parseMarketRestriction } from "@/lib/social/marketRestriction"
@@ -256,6 +257,8 @@ async function run(req: NextRequest) {
     // provider, so it needs no knowledge of which rows are paired with which.
     byProvider: {} as Record<string, ProviderTally>,
     heldReasons: [] as { id: string; reason: string }[],
+    // What the due query declined to read, so a narrowed queue is still a visible one.
+    excludedFromQueue: { paused: 0, pausedListUnreadable: false },
   }
 
   // Credentials resolved at most once per destination per run, and never held in module state —
@@ -363,15 +366,25 @@ async function run(req: NextRequest) {
   // unapproved may publish, render_status because the overlay exists only in the rendered
   // derivative, and external_post_id IS NULL so a row already handed to Buffer is never re-sent.
   const nowIso = new Date().toISOString()
-  const { data: due, error: dueErr } = await supabaseAdmin
+  // ── THE QUEUE MAY NOT BE HELD BY ROWS THAT CAN NEVER PUBLISH ────────────────────────────
+  // See lib/social/publishQueue.ts for the incident. Every predicate here mirrors a gate applied
+  // row by row below; the gates stay, and they remain the authority. This only stops a permanent
+  // refusal from occupying one of MAX_PER_RUN slots that an eligible post needed.
+  const paused = await pausedConnectionIds(supabaseAdmin)
+  const excludedFromQueue = { paused: paused?.length ?? 0, pausedListUnreadable: paused === null }
+  let dueQuery = supabaseAdmin
     .from("social_posts")
     .select(SELECT_COLUMNS)
     .in("destination", BUFFER_DESTINATIONS)
     .eq("status", "scheduled")
     .lte("scheduled_at", nowIso)
+    .gte("scheduled_at", latenessFloorIso())
+    .not("approved_at", "is", null)
     .is("external_post_id", null)
     .not("destination_connection.buffer_channel_id", "is", null)
     .not("destination_connection.buffer_account_id", "is", null)
+  if (paused && paused.length > 0) dueQuery = dueQuery.not("connection_id", "in", inList(paused))
+  const { data: due, error: dueErr } = await dueQuery
     .order("scheduled_at", { ascending: true })
     .limit(MAX_PER_RUN)
   if (dueErr) {
@@ -384,6 +397,7 @@ async function run(req: NextRequest) {
   // sweeps above use inline literals and type cleanly. The query string itself is verified by
   // executing it against production read-only — see scripts/social/bufferPublish.test.ts and the
   // run report — because a type assertion proves nothing about what PostgREST accepts.
+  result.excludedFromQueue = excludedFromQueue
   for (const row of (due ?? []) as unknown as Row[]) {
     const postId = String(row.id)
     try {
