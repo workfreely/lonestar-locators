@@ -427,7 +427,15 @@ export function LeadPanelBody({
   const isApply = (openAction?.title ?? "").trim().toLowerCase() === "apply";
   const isCheckApp = (openAction?.title ?? "").trim().toLowerCase() === "check app";
   const isConfirmLease = (openAction?.title ?? "").trim().toLowerCase() === "confirm lease";
-  const isGetInvoice = (openAction?.title ?? "").trim().toLowerCase() === "get invoice details";
+  // Via the canonical label, not a raw string, because the CLOSED stage's automatic
+  // action is titled "Invoice Details" (lib/nextAction) while the row the workflow
+  // creates is titled "Get Invoice Details". A raw compare matched only the row, so
+  // when the automatic action was the headline — a Closed lead whose stale
+  // next_action_date outranked its real row — this button fell through to the
+  // coming-soon note while READING "Get Invoice Details", which
+  // formatWorkflowActionLabel resolves both titles to. Same idiom as
+  // isRenewalFollowUp below.
+  const isGetInvoice = formatWorkflowActionLabel(openAction?.title ?? "") === "Get Invoice Details";
   const isSendInvoice = (openAction?.title ?? "").trim().toLowerCase() === "send invoice";
   const isConfirmPayment = (openAction?.title ?? "").trim().toLowerCase() === "confirm payment";
   const isSendRebate = (openAction?.title ?? "").trim().toLowerCase() === "send rebate";

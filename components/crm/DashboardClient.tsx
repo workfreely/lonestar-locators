@@ -2970,13 +2970,36 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
     // complete-follow-up, below) and the explicit `open-tour-follow-up` verb, which
     // Beast Voice still posts. Falls back to the lead's open rung when no id came
     // through, exactly as the verb handler always did.
+    // A Beast Companion button must never be a no-op. Every "open the modal" verb
+    // targets a specific row id, and when that row cannot be resolved the handler
+    // used to simply `return` — so the locator clicked and nothing happened, in the
+    // CRM or the panel. That is the symptom the answered-application ranking bug
+    // surfaced through (the panel's computed `computed-<leadId>` id has no row behind
+    // it), and it is the same symptom a stale panel produces on its own when the row
+    // was completed in another tab or on another device.
+    //
+    // Fixing the ranking removes the cause; this removes the silence. Say what
+    // happened in the error toast the CRM already has, and re-push the active client
+    // so the panel re-reads what the CRM actually holds — which is what makes the
+    // dead click self-healing rather than merely explained.
+    function companionStepUnavailable(lead: any, label: string, because?: string): void {
+      const who = String(lead?.first_name ?? "").trim() || "this client"
+      setStageError(
+        `Couldn't open ${label} — ${because ?? `that step is no longer open for ${who}`}. Beast Companion has been refreshed.`,
+      )
+      postCompanionActiveClient({ ...lead }, localNextActionsRef.current)
+    }
+
     function openTourFollowUpForAction(lead: any, actionId: unknown, fromConfirmedSend = false): void {
       const tf =
         localNextActionsRef.current.find((a: any) => actionId != null && String(a.id) === String(actionId)) ??
         localNextActionsRef.current.find(
           (a: any) => String(a.lead_id) === String(lead.id) && !a.completed && isTourFollowUpRow(a)
         )
-      if (!tf) return
+      if (!tf) {
+        companionStepUnavailable(lead, "Tour Follow-Up")
+        return
+      }
       const propId = (tf as any).property_id
       const fav =
         localFavoritesRef.current.find((f: any) => String(f.id) === String(propId)) ??
@@ -2985,7 +3008,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
       const tour = localToursRef.current.find(
         (t: any) => String(t.lead_id) === String(lead.id) && String(t.property_id ?? "") === String(propId) && t.status !== "canceled"
       )
-      if (!tour) return
+      if (!tour) {
+        companionStepUnavailable(lead, "Tour Follow-Up", "there is no tour on record for that property")
+        return
+      }
       openTourFollowUp(lead, tour, fav, (tf as any).id, fromConfirmedSend)
     }
 
@@ -3428,7 +3454,11 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               (payload.actionKey && String(a.action_key ?? "") === String(payload.actionKey)))
         )
         const completedTitle = String(followRow?.title ?? payload.title ?? "").trim()
-        if (!completedTitle) return
+        if (!completedTitle) {
+          setStageError("Couldn't tell which follow-up that was — nothing was changed. Please run it from the Agenda.")
+          postCompanionActiveClient({ ...lead }, localNextActionsRef.current)
+          return
+        }
 
         // ── PRE-LIST Contact FU branch ────────────────────────────────────────
         // A Contact FU1/FU2/FU3 completion runs the SEPARATE pre-list chase handler
@@ -4309,7 +4339,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "start_application" || String(a.title ?? "").trim().toLowerCase() === "apply")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Apply")
+          return
+        }
         handleStartApplication(lead, action)
         return
       }
@@ -4325,7 +4358,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "check_application" || String(a.title ?? "").trim().toLowerCase() === "check app" || String(a.title ?? "").trim().toLowerCase() === "check application")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Check Application")
+          return
+        }
         handleCheckApplication(lead, { action })
         return
       }
@@ -4341,7 +4377,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "confirm_lease" || String(a.title ?? "").trim().toLowerCase() === "confirm lease")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Confirm Lease")
+          return
+        }
         handleConfirmLease(lead, { action })
         return
       }
@@ -4357,7 +4396,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "get_invoice_details" || String(a.title ?? "").trim().toLowerCase() === "get invoice details")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Get Invoice Details")
+          return
+        }
         handleGetInvoiceDetails(lead, { action })
         return
       }
@@ -4373,7 +4415,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "send_invoice" || String(a.title ?? "").trim().toLowerCase() === "send invoice")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Send Invoice")
+          return
+        }
         handleSendInvoice(lead, { action })
         return
       }
@@ -4389,7 +4434,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "commission_paid" || String(a.title ?? "").trim().toLowerCase() === "confirm payment")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Confirm Payment")
+          return
+        }
         handleConfirmPayment(lead, { action })
         return
       }
@@ -4405,7 +4453,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "send_rebate" || String(a.title ?? "").trim().toLowerCase() === "send rebate")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Send Rebate")
+          return
+        }
         handleSendRebate(lead, { action })
         return
       }
