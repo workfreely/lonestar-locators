@@ -17,6 +17,8 @@ export const dynamic = "force-dynamic"
 import { NextResponse, type NextRequest } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import { shouldHoldForReview, publishHoldEnabled, publishHoldDecision } from "@/lib/social/publishHold"
+import { notifySkippedSlots } from "@/lib/social/slotNoticeSend"
+import { type SkippedSlot } from "@/lib/social/slotNotice"
 import { isAgentOwnedPost, effectiveAgent } from "@/lib/social/agentIdentity"
 import { readAutoPosting, isEligibleAfterResume, isWithinLatenessWindow } from "@/lib/social/autoPosting"
 import { latenessFloorIso } from "@/lib/social/publishQueue"
@@ -156,6 +158,19 @@ async function run(req: NextRequest) {
     })
   }
 
+  // ── SLOTS THIS RUN LETS PASS ────────────────────────────────────────────────────────────────
+  // Every refusal below is correct and leaves the post exactly as it is. None of them was audible.
+  // Collected here and reported once at the end of the run — see lib/social/slotNotice.ts.
+  const silentSkips: SkippedSlot[] = []
+  const noteSkip = (row: Row, reason: SkippedSlot["reason"]): void => {
+    silentSkips.push({
+      id: String(row.id),
+      ownerUserId: (row.owner_user_id as string | null) ?? null,
+      destination: (row.destination as string | null) ?? null,
+      scheduledAt: (row.scheduled_at as string | null) ?? null,
+      reason,
+    })
+  }
   const result = {
     reconciled: 0, published: 0, pending: 0, failed: 0,
     skippedNoRender: 0, skippedNotApproved: 0, claimed: 0,
@@ -342,7 +357,7 @@ async function run(req: NextRequest) {
   const nowIso = new Date().toISOString()
   const { data: due, error: dueErr } = await supabaseAdmin
     .from("social_posts")
-    .select("id, destination, platform, status, scheduled_at, approved_at, needs_review_at, render_status, rendered_storage_path, caption, hashtags, social_special, source_content_id, overlay_template, connection_id, tiktok_privacy_level, tiktok_allowed_interactions, tiktok_disclosure, source:source_content_id(market, property_type, special, budget_range, amenities, available_to_agents, personal_agent_user_id), destination_connection:connection_id(agent_user_id, owner_user_id), render:render_id(identity_state, identity_owner_user_id)")
+    .select("id, owner_user_id, destination, platform, status, scheduled_at, approved_at, needs_review_at, render_status, rendered_storage_path, caption, hashtags, social_special, source_content_id, overlay_template, connection_id, tiktok_privacy_level, tiktok_allowed_interactions, tiktok_disclosure, source:source_content_id(market, property_type, special, budget_range, amenities, available_to_agents, personal_agent_user_id), destination_connection:connection_id(agent_user_id, owner_user_id), render:render_id(identity_state, identity_owner_user_id)")
     .eq("destination", "tiktok_video")
     .eq("status", "scheduled")
     .lte("scheduled_at", nowIso)
@@ -390,10 +405,12 @@ async function run(req: NextRequest) {
       if (holdDecision.hold) {
         result.heldForReview++
         result.heldReasons.push({ id: postId, reason: holdDecision.reason })
+        noteSkip(row, "held_for_review")
         continue
       }
       if (shouldHoldForReview(row.needs_review_at as string | null) && publishHoldEnabled()) {
         result.heldForReview++
+        noteSkip(row, "held_for_review")
         continue
       }
       if (!isEligibleAfterResume(row.scheduled_at as string | null, settings)) {
@@ -406,10 +423,12 @@ async function run(req: NextRequest) {
       }
       if (!row.approved_at) {
         result.skippedNotApproved++
+        noteSkip(row, "not_approved")
         continue
       }
       if (row.render_status !== "ready" || !row.rendered_storage_path) {
         result.skippedNoRender++
+        noteSkip(row, "no_render")
         continue
       }
 
@@ -637,7 +656,11 @@ async function run(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ok: true, enabled: true, ...result })
+  // The run is over and nothing below can publish anything — the last honest moment to say that a
+  // slot went by. Never throws: a mail failure is logged by the notifier, not raised here.
+  const slotNotice = await notifySkippedSlots(silentSkips)
+
+  return NextResponse.json({ ok: true, enabled: true, ...result, slotNotice })
 }
 
 // RELEASING THE IN-FLIGHT CLAIM IS PART OF FAILING.

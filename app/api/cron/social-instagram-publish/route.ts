@@ -16,6 +16,8 @@ export const dynamic = "force-dynamic"
 
 import { shouldHoldForReview, publishHoldEnabled, publishHoldDecision } from "@/lib/social/publishHold"
 import { isAgentOwnedPost, effectiveAgent } from "@/lib/social/agentIdentity"
+import { notifySkippedSlots } from "@/lib/social/slotNoticeSend"
+import { type SkippedSlot } from "@/lib/social/slotNotice"
 import { NextResponse, type NextRequest } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import { instagramConfigured, createReelContainer, createStoryContainer } from "@/lib/social/instagram"
@@ -159,6 +161,20 @@ async function run(req: NextRequest) {
   const now = new Date().toISOString()
   // heldReasons says WHY each held post was held. A bare count cannot distinguish "the agent needs
   // to re-approve" from "the admin withdrew this video", and those need different actions.
+  // ── SLOTS THIS RUN LETS PASS ────────────────────────────────────────────────────────────────
+  // Every refusal below is correct and leaves the post exactly as it is. None of them was audible.
+  // Collected here and reported once at the end of the run — see lib/social/slotNotice.ts, which
+  // decides which are new enough to be worth telling someone about.
+  const silentSkips: SkippedSlot[] = []
+  const noteSkip = (row: Row, reason: SkippedSlot["reason"]): void => {
+    silentSkips.push({
+      id: String(row.id),
+      ownerUserId: (row.owner_user_id as string | null) ?? null,
+      destination: (row.destination as string | null) ?? null,
+      scheduledAt: (row.scheduled_at as string | null) ?? null,
+      reason,
+    })
+  }
   const result = { reconciled: 0, published: 0, pending: 0, failed: 0, skippedNoRender: 0, skippedNotApproved: 0, claimed: 0, missedWhilePaused: 0, tooLate: 0, skippedDestinationPaused: 0, reconcileSkippedPaused: 0, skippedDestinationUnreadable: 0, skippedBufferRouted: 0, blockedByMarketRestriction: 0, blockedByIdentity: 0, flaggedForReview: 0, heldForReview: 0, heldReasons: [] as { id: string; reason: string }[] }
 
   // ── 0) RECONCILE unacknowledged publishes FIRST ────────────────────────────────────────────
@@ -342,6 +358,7 @@ async function run(req: NextRequest) {
       if (holdDecision.hold) {
         result.heldForReview++
         result.heldReasons.push({ id: String(row.id), reason: holdDecision.reason })
+        noteSkip(row, "held_for_review")
         continue
       }
       if (!isEligibleAfterResume(row.scheduled_at as string | null, settings)) {
@@ -362,6 +379,7 @@ async function run(req: NextRequest) {
       // can observe is one nobody notices breaking.
       if (!row.approved_at) {
         result.skippedNotApproved++
+        noteSkip(row, "not_approved")
         continue
       }
 
@@ -369,6 +387,7 @@ async function run(req: NextRequest) {
       // raw source. Left scheduled so a render makes it eligible on a later run.
       if (row.render_status !== "ready" || !row.rendered_storage_path) {
         result.skippedNoRender++
+        noteSkip(row, "no_render")
         continue
       }
 
@@ -555,7 +574,11 @@ async function run(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ok: true, ...result })
+  // The run is over and nothing below can publish anything — the last honest moment to say that a
+  // slot went by. Never throws: a mail failure is logged by the notifier, not raised here.
+  const slotNotice = await notifySkippedSlots(silentSkips)
+
+  return NextResponse.json({ ok: true, ...result, slotNotice })
 }
 
 /**

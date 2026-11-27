@@ -644,5 +644,72 @@ function formatDate(value?: string | Date | null): string | null {
   return `${mm}/${dd}/${d.getFullYear()}`
 }
 
+// ─── Social Beast: a scheduled slot passed without publishing ────────────────
+
+/**
+ * WHAT THIS EMAIL IS FOR. A scheduled video came due and the publish worker correctly refused it:
+ * it was not approved, it had no finished render, or it was held for review. Nothing went out, and
+ * the OLD cut was never a candidate — that is the point. The post keeps its row and its slot.
+ *
+ * So this is not an error report. It is the one thing the refusal could not do by itself: tell the
+ * person who was expecting a post at 7:30 that 7:30 came and went.
+ */
+export function socialSlotNotPublishedEmail(params: {
+  name?: string | null
+  posts: { postName: string | null; destination: string | null; scheduledAt: string | null; reason: string }[]
+}): BuiltEmail {
+  const n = params.posts.length
+  const plural = n === 1 ? "video" : "videos"
+  // Central time, labelled. The slots are placed in the operator's own working day and a UTC
+  // timestamp in this email would be read as the wrong hour.
+  const slotText = (iso: string | null): string => {
+    if (!iso) return "—"
+    const d = new Date(iso)
+    if (isNaN(d.getTime())) return "—"
+    return `${d.toLocaleString("en-US", {
+      timeZone: "America/Chicago",
+      month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    })} CT`
+  }
+  // "instagram_reel" → "Instagram Reel", without importing the destination catalog into the
+  // email layer. TikTok is spelled the way TikTok spells it.
+  const destText = (id: string | null): string =>
+    !id
+      ? "—"
+      : id
+          .split("_")
+          .map((w) => (w === "tiktok" ? "TikTok" : w.charAt(0).toUpperCase() + w.slice(1)))
+          .join(" ")
+  const rows = params.posts
+    .map((p) =>
+      infoTable([
+        { label: "Video", value: p.postName ?? "Untitled" },
+        { label: "Was due", value: slotText(p.scheduledAt) },
+        { label: "Destination", value: destText(p.destination) },
+        { label: "Why it waited", value: p.reason },
+      ]),
+    )
+    .join('<div style="height:10px"></div>')
+  const contentHtml = `
+    ${paragraph(`${greeting(params.name)} ${n === 1 ? "a" : n} scheduled ${plural} ${n === 1 ? "did" : "did"} not publish at ${
+      n === 1 ? "its" : "their"
+    } time just now. Nothing was posted, and nothing was lost — ${
+      n === 1 ? "it keeps its slot" : "they keep their slots"
+    } and will publish as soon as ${n === 1 ? "it is" : "they are"} rendered and approved.`)}
+    ${rows}
+    ${paragraph("No earlier version of the video was published in its place.")}
+  `
+  return {
+    category: "transactional",
+    subject: n === 1 ? "A scheduled video did not publish" : `${n} scheduled videos did not publish`,
+    html: renderEmail({
+      preheader: `Nothing was posted — ${n === 1 ? "the video keeps its slot" : "the videos keep their slots"}.`,
+      heading: n === 1 ? "A slot passed without publishing" : "Slots passed without publishing",
+      contentHtml,
+      cta: { label: "Open the Video Library", url: absoluteUrl("/admin/social-autopilot") },
+    }),
+  }
+}
+
 // Re-export brand for callers that want the site URL etc.
 export { BRAND }

@@ -720,8 +720,22 @@ export default function PostEditor({ postId, from }: { postId: string; from?: st
           body: JSON.stringify({ ...fieldsBody(), ...extra }),
         })
         if (!res.ok) {
-          const j = (await res.json().catch(() => ({}))) as { error?: string }
-          setError(j.error === "valid scheduledAt required" ? "Pick a date and time to schedule." : "Couldn't save.")
+          const j = (await res.json().catch(() => ({}))) as { error?: string; detail?: string }
+          // SAY WHICH SAVE FAILED, AND WHY. A bare "Couldn't save." is what made the 409 on this
+          // path cost an hour to find: the route had already explained itself and the explanation
+          // was dropped on the floor. Known refusals get a sentence an operator can act on;
+          // anything else shows the route's own `detail` rather than nothing. PUBLISH_NOW_ERRORS is
+          // deliberately not reused: `not_approved` from the publish route means "approve before
+          // publishing", while on a save it means a scheduled time cannot be moved yet.
+          setError(
+            j.error === "valid scheduledAt required"
+              ? "Pick a date and time to schedule."
+              : j.error === "not_approved"
+                ? "Approve this video before moving its scheduled time. Your other edits were not saved."
+                : j.detail?.trim()
+                  ? j.detail.trim()
+                  : "Couldn't save.",
+          )
           return false
         }
         if (successMsg) setNotice(successMsg)
