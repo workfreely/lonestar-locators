@@ -7,6 +7,7 @@ import { isValidPostType } from "@/lib/social/postTypes"
 import { normalizeHashtag, hashtagLimitForPlatform } from "@/lib/social/hashtags"
 import { isOverlayTemplate } from "@/lib/social/composePost"
 import { renderAffectingChanges, valueChanged } from "@/lib/social/renderInvalidation"
+import { sameSlot } from "@/lib/social/scheduleSlot"
 import {
   publishAffectingChanges, normaliseInteractions, hasCompleteTikTokSettings, readSavedSettings,
   TIKTOK_PRIVACY_LEVELS, TIKTOK_DISCLOSURES,
@@ -830,13 +831,24 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       if (isNaN(when.getTime())) return NextResponse.json({ error: "invalid scheduledAt" }, { status: 400 })
       // Same gate as intent:"schedule". This bare path sets a date WITHOUT touching status, so on
       // its own it cannot publish anything — but a post already at status='scheduled' would have
-      // its slot moved, and gating both keeps "a date is only ever set on an approved post" true
+      // its slot moved, and gating both keeps "a date is only ever MOVED on an approved post" true
       // without anyone having to reason about which path they took.
-      const { data: appr } = await supabase.from("social_posts").select("approved_at").eq("id", id).maybeSingle()
-      if (!(appr as { approved_at?: string | null } | null)?.approved_at) {
-        return NextResponse.json({ error: "not_approved", detail: "This post has not been approved." }, { status: 409 })
+      //
+      // ── A SAVE IS NOT A RESCHEDULE ──────────────────────────────────────────────────────────
+      // Save Draft re-sends the slot the post already holds, so this gate used to refuse every
+      // edit to a scheduled post that was not approved — the "Couldn't save." an operator sees
+      // while adding a voiceover to a scheduled video. An unchanged slot is neither set nor
+      // moved, so it is a no-op: not gated, and NOT WRITTEN either, which also preserves a stored
+      // value carrying seconds that the editor's minute-granularity field cannot express. See
+      // lib/social/scheduleSlot.ts; the gate below is untouched for a slot that really moves.
+      const { data: appr } = await supabase.from("social_posts").select("approved_at, scheduled_at").eq("id", id).maybeSingle()
+      const current = appr as { approved_at?: string | null; scheduled_at?: string | null } | null
+      if (!sameSlot(current?.scheduled_at, when.toISOString())) {
+        if (!current?.approved_at) {
+          return NextResponse.json({ error: "not_approved", detail: "This post has not been approved." }, { status: 409 })
+        }
+        patch.scheduled_at = when.toISOString()
       }
-      patch.scheduled_at = when.toISOString()
     } else patch.scheduled_at = null   // UNSCHEDULING is always allowed — it only ever removes risk
   }
 
