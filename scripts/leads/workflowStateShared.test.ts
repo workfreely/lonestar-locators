@@ -220,6 +220,76 @@ console.log("\nLAST ACTION — the same answer on the Lead Panel and in the Comp
   ok("a canceled row is not a completion", deriveLastAction(mkLead(), [row({ status: "canceled" })], null)?.title === "Lead Created")
 }
 
+// ── 3b. THE MILESTONE RELABELLING ───────────────────────────────────────────────────────────
+// Three rules that turn "the most recent completed row" into the MILESTONE it represents. They
+// lived in lib/companion/leadToDto alone, so Beast Companion had them and the CRM Lead Panel did
+// not: production leads #84 and #90 read "Application Approved" in one and "Check App" in the
+// other at the same moment.
+console.log("\nMILESTONE LABELS — both surfaces, not just the Companion:")
+{
+  const applied = mkLead({ crm_status: "applied", application_status: "approved" })
+  const checkDone = row({
+    id: 20, action_key: "check_application", title: "Check App",
+    completed: true, status: "completed", completed_at: behind(4), property_name: "Altitude at Brooks",
+  })
+  const confirmLease = row({ id: 21, action_key: "confirm_lease", title: "Confirm Lease", due_at: behind(2) })
+  const withoutMilestones = deriveLastAction(applied, [checkDone, confirmLease], null)
+  eq("the raw candidate answer is the completed row's own name", withoutMilestones?.title, "Check App")
+  const s1 = state(applied, [checkDone, confirmLease])
+  eq("…and the milestone layer relabels it", s1.lastAction?.title, "Application Approved")
+  eq("…property-scoped to where they applied", s1.lastAction?.propertyName, "Altitude at Brooks")
+  eq("…keeping the completion's own timestamp", s1.lastAction?.completedAt, behind(4))
+
+  // Still Pending anchors on an OPEN check_application (re-dated, never completed) → no timestamp.
+  const pending = mkLead({ crm_status: "applied", application_status: "pending" })
+  const checkOpen = row({ id: 22, action_key: "check_application", title: "Check App", due_at: ahead(6), property_name: "Altitude at Brooks" })
+  const s2 = state(pending, [checkOpen])
+  ok("Still Pending is labelled from the OPEN row", (s2.lastAction?.title ?? "").startsWith("Application"))
+  eq("…with no completion time, because nothing completed", s2.lastAction?.completedAt, null)
+
+  // A completed Confirm Lease outranks the application outcome.
+  const leaseDone = row({ id: 23, action_key: "confirm_lease", title: "Confirm Lease", completed: true, status: "completed", completed_at: behind(1), property_name: "Altitude at Brooks" })
+  eq("a signed lease outranks the application label",
+    state(applied, [checkDone, leaseDone]).lastAction?.title, "Lease Signed")
+
+  // A completed Get Invoice Details is terminal: the candidate answer stands.
+  const invoiceDone = row({ id: 24, action_key: "get_invoice_details", title: "Get Invoice Details", completed: true, status: "completed", completed_at: behind(0.5), property_name: "Altitude at Brooks" })
+  eq("a completed invoice step is terminal and keeps its own name",
+    state(mkLead({ crm_status: "closed", application_status: "approved" }), [checkDone, leaseDone, invoiceDone]).lastAction?.title,
+    "Get Invoice Details")
+
+  // Toured · Property — needs the tour rows, and is scoped to the SURFACED action's property.
+  const touring = mkLead({ crm_status: "done_touring" })
+  const tourFu = row({ id: 25, action_key: "tour_follow_up_1", title: "Tour Follow-Up", due_at: ahead(2), property_name: "The Foundry", property_id: 55 })
+  const tourRow = { lead_id: 1, property_id: 55, status: "scheduled", scheduled_at: behind(3) }
+  const withTours = deriveWorkflowState({ lead: touring, actions: [tourFu], automaticLabel: getNextAction(touring), tours: [tourRow] })
+  eq("the surfaced Tour Follow-Up's own tour having happened reads as Toured", withTours.lastAction?.title, "Toured")
+  eq("…named for that same property", withTours.lastAction?.propertyName, "The Foundry")
+  const otherProperty = { lead_id: 1, property_id: 99, status: "scheduled", scheduled_at: behind(3) }
+  ok("another property's tour can never be shown against this action",
+    deriveWorkflowState({ lead: touring, actions: [tourFu], automaticLabel: getNextAction(touring), tours: [otherProperty] }).lastAction?.title !== "Toured")
+  const future = { lead_id: 1, property_id: 55, status: "scheduled", scheduled_at: ahead(3) }
+  ok("a tour that has not happened yet is not a Last Action",
+    deriveWorkflowState({ lead: touring, actions: [tourFu], automaticLabel: getNextAction(touring), tours: [future] }).lastAction?.title !== "Toured")
+  ok("with no tours supplied the rule simply cannot fire, and the rest still works",
+    deriveWorkflowState({ lead: touring, actions: [tourFu], automaticLabel: getNextAction(touring) }).lastAction?.title !== "Toured")
+}
+{
+  // Both surfaces must now read the same milestone answer.
+  const dto = strip(read("lib/companion/leadToDto.ts"))
+  const panel = strip(read("components/crm/LeadPanel.tsx"))
+  ok("the payload builder keeps no override of its own",
+    !/dto\.lastAction = \{ title: "Toured"/.test(dto) && !/dto\.lastAction = \{ title: "Lease Signed"/.test(dto) &&
+    !/APPLICATION_LAST_ACTION_LABELS\[appStatus\]/.test(dto))
+  ok("…and takes the whole state from one call", /const ws = deriveWorkflowState\(/.test(dto) && /lastAction: ws\.lastAction/.test(dto))
+  ok("the Lead Panel is given the tours the Toured rule needs", /tours,/.test(panel))
+  const dash = strip(read("components/crm/DashboardClient.tsx"))
+  ok("…from the same rows the payload uses", /tours=\{localTours\}/.test(dash) && /latestOutreach=\{outreachFor\(selectedLead\.id\)\}/.test(dash))
+  const ws = strip(read("lib/leads/workflowState.ts"))
+  ok("the milestone order is preserved — invoice terminal, then lease, then the outcome",
+    ws.indexOf("completedInvoice") < ws.indexOf("completedLease") && ws.indexOf("completedLease") < ws.indexOf("isApplicationStatus(appStatus)"))
+}
+
 // ── 4. SUPPRESSION STILL BELONGS TO THE RANKER ──────────────────────────────────────────────
 console.log("\nTHE RANKER IS STILL THE ONE SUPPRESSION CHOKEPOINT:")
 {
@@ -266,8 +336,10 @@ console.log("\nNO SURFACE DERIVES ANY OF THE FIVE FOR ITSELF:")
   ok("…and its own status sets are gone",
     !/const pendingFollowUpStatus/.test(dto) && !/const followUpWaitingStatus/.test(dto) &&
     !/const FOLLOW_UP_KEYS = new Set/.test(dto))
-  ok("…it imports both from the shared module",
-    /from "@\/lib\/leads\/workflowState"/.test(dto) && /deriveLastAction/.test(dto) && /actionStatusLabel/.test(dto))
+  ok("…it takes the whole state from the shared module in ONE call",
+    /from "@\/lib\/leads\/workflowState"/.test(dto) &&
+    /deriveWorkflowState/.test(dto) && /actionStatusLabel/.test(dto) &&
+    (dto.match(/deriveWorkflowState\(/g) ?? []).length === 1)
 
   const view = strip(read("apps/beast-companion/src/sidepanel/lead/LeadPanelView.tsx"))
   ok("the Companion reads the urgency it is sent", /openAction\.urgency === "overdue"/.test(view))

@@ -225,9 +225,14 @@ ok("and every task keeps its own name", (() => {
   return shared.includes('title: "Contact Lead"') && shared.includes("candidates.push({ title, completedAt: at")
 })())
 ok("…with the Companion and the CRM panel both reading that one answer", (() => {
+  // Both now go through deriveWorkflowState, which calls deriveLastAction and then applies the
+  // milestone relabelling. The DTO's own `lastAction: deriveLastAction(...)` became
+  // `lastAction: ws.lastAction` when the three overrides it used to hold privately moved into the
+  // shared module — a strictly tighter coupling, not a looser one.
   const dto = readFileSync("lib/companion/leadToDto.ts", "utf8")
   const panel = readFileSync("components/crm/LeadPanel.tsx", "utf8")
-  return /lastAction: deriveLastAction\(/.test(dto) && /workflow\.lastAction/.test(panel)
+  return /lastAction: ws\.lastAction/.test(dto) && /deriveWorkflowState\(/.test(dto) &&
+    /workflow\.lastAction/.test(panel) && /deriveWorkflowState\(/.test(panel)
 })())
 
 // ── OUTBOUND ATTRIBUTION IN A SELF-CONVERSATION ─────────────────────────────────────────────

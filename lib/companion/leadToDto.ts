@@ -3,16 +3,15 @@ import { DEFAULT_TIMEZONE } from "@/lib/timezone"
 import { visibleRecommendations, favoriteMoveBlock } from "@/lib/leads/propertyCollections"
 import { isClientFavorite } from "@/lib/leads/favoriteOrigin"
 import { resolveGuestCardPrimary } from "@/lib/leads/guestCardAggregate"
-import { isLeadStage, APPLICATION_LAST_ACTION_LABELS, isApplicationStatus } from "@bc/companion-shared"
+import { isLeadStage } from "@bc/companion-shared"
 import { getNextAction } from "@/lib/nextAction"
-import { rankLeadActions } from "@/lib/nextActions"
 import { getSourceStyle } from "@/lib/leads/sourceStyles"
 import { getArchiveReasonLabel } from "@/lib/leads/archiveReasons"
 import { holdFollowUpInstant } from "@/lib/leads/holdWorkflow"
 import { clientCommuteCriterion } from "@/lib/commute/commuteReason"
 import { SOURCE_LABELS, type CriteriaSource } from "@/lib/leads/criteriaHistory"
 import {
-  deriveLastAction, actionStatusLabel, actionUrgency, isListFollowUpWaiting,
+  deriveWorkflowState, actionStatusLabel, actionUrgency, isListFollowUpWaiting,
   type LatestOutreach as SharedLatestOutreach,
 } from "@/lib/leads/workflowState"
 
@@ -150,7 +149,8 @@ function buildInvoiceSummary(lead: any) {
 // CRM Lead Panel derives them from the same code this payload does — it previously had its own,
 // narrower version with neither the attempt candidate nor the "Lead Created" floor, and showed
 // nothing at all where this showed "Sent Text". Nothing about the derivation changed in the
-// move; deriveLastAction is imported at the top of this file.
+// move. The whole state, Last Action included, now arrives from one deriveWorkflowState call
+// below, which is imported at the top of this file.
 
 // Build the read-only DTO the Companion renders, from a CRM `leads` row + its
 // open `lead_next_actions` rows. Mirrors the Lead Panel's own field derivations
@@ -243,6 +243,25 @@ export function buildActiveClientPayload(
   // holds across {new, contacted} until the lead is genuinely reached.
   const listFollowUpWaiting = isListFollowUpWaiting(lead, nextActions || [], latestOutreach)
 
+  // ── THE ONE CALL, HOISTED ABOVE THE DTO ─────────────────────────────────────────────────────
+  // Everything this payload says about the workflow comes from here, so it and the CRM Lead Panel
+  // cannot differ. It wraps the same rankLeadActions this file used to call directly and returns
+  // the same primary and others, plus the Last Action with its milestone relabelling ("Toured ·
+  // Property", "Lease Signed · Property", "Application Approved · Property") already applied —
+  // rules that used to live in this file alone, which is why lead #84 read "Application Approved"
+  // here and "Check App" in the panel.
+  const forLeadAll = (nextActions || []).filter((a) => String(a.lead_id) === String(lead.id))
+  const followUpCount = Number(lead.follow_up_count) || 0
+  const rankedLead = { ...lead, follow_up_count: followUpCount }
+  const ws = deriveWorkflowState({
+    lead: rankedLead,
+    actions: forLeadAll,
+    automaticLabel: getNextAction(rankedLead),
+    latestOutreach,
+    tours,
+  })
+  const ranked = { primary: ws.primary, others: ws.others }
+
   const dto: LeadSummaryDTO = {
     id: lead.id,
     firstName: str(lead.first_name),
@@ -330,11 +349,11 @@ export function buildActiveClientPayload(
       misdemeanorAge: criminalBackground === "Misdemeanor" ? str(lead.misdemeanor_age) : null,
     },
     workflow: {
-      followUpCount: Number(lead.follow_up_count) || 0,
+      followUpCount,
       nextActionDate: str(lead.next_action_date),
       firstContactAt: str(lead.first_text_sent_at),
     },
-    lastAction: deriveLastAction(lead, nextActions, latestOutreach),
+    lastAction: ws.lastAction,
     // Durable one-per-lead Top Pick (leads.top_pick_favorite_id). Null when none.
     topPickFavoriteId: str(lead.top_pick_favorite_id),
     // Durable application outcome (leads.application_status). Null until recorded.
@@ -391,7 +410,11 @@ export function buildActiveClientPayload(
     // "canceled" is a closed state — a superseded row (e.g. a Contact FU canceled
     // when the lead was reached mid-chase) must never show as an open action.
     .filter((a) => String(a.lead_id) === String(lead.id) && !a.completed && String(a.status ?? "") !== "canceled")
-    .map((a) => ({
+    .map((a) => {
+      // One urgency per row, read twice below — the resting status needs it too, because Overdue
+      // outranks every resting state.
+      const urgency = actionUrgency(str(a.due_at), str(a.action_key))
+      return {
       id: a.id,
       leadId: a.lead_id,
       title: str(a.title) ?? "",
@@ -416,16 +439,17 @@ export function buildActiveClientPayload(
       // implementation that could not see which actions carry a real deadline rather than a day
       // backstop, so a Send List or Contact Lead past its time read OVERDUE on the Lead Board and
       // "In Progress" in the Companion for the rest of the day. It now renders what this sends.
-      urgency: actionUrgency(str(a.due_at), str(a.action_key)),
+      urgency,
       statusLabel: actionStatusLabel({
-        urgency: actionUrgency(str(a.due_at), str(a.action_key)),
+        urgency,
         actionKey: str(a.action_key),
         crmStatus,
         firstContactAt: str(lead.first_text_sent_at),
         latestOutreach,
         listFollowUpWaiting,
       }),
-    }))
+      }
+    })
 
   // ONE definition of Primary Next Action. Rank the real open rows AND the automatic
   // stage action with the SAME rankLeadActions the CRM/Agenda/Board use, then surface
@@ -450,7 +474,7 @@ export function buildActiveClientPayload(
   // attempt to express this in rankLeadActions instead would have to demote overdue reminders for
   // every surface, which is how an overdue reminder stops appearing on the Agenda at all.
   //
-  // This used to pass `openRaw` (completed stripped), which silently disabled the
+  // This used to pass an open-only list (completed stripped), which silently disabled the
   // two gates that suppress a redundant automatic action — `finalFollowUpCompleted`
   // and `tourScheduledComplete` both SCAN for completed rows (lib/nextActions).
   // With them permanently false, a Companion lead whose tour is already scheduled
@@ -458,10 +482,6 @@ export function buildActiveClientPayload(
   // rankLeadActions does its own open-only filtering internally, so handing it the
   // full set is what the other three call sites (LeadCard, LeadPanel, FollowUpRow)
   // already do — this was the one surface that differed.
-  const forLeadAll = (nextActions || []).filter((a) => String(a.lead_id) === String(lead.id))
-  const openRaw = forLeadAll.filter((a) => !a.completed && String(a.status ?? "") !== "canceled")
-  const rankedLead = { ...lead, follow_up_count: dto.workflow.followUpCount }
-  const ranked = rankLeadActions(rankedLead, forLeadAll as any, getNextAction(rankedLead))
 
   // Order the real rows by the canonical rank (foreground → urgency → priority → due).
   const rankIndex = new Map<string, number>()
@@ -542,60 +562,11 @@ export function buildActiveClientPayload(
     }
   }
 
-  // "Toured · Property" — once the SURFACED Tour Follow-Up's OWN tour has occurred
-  // (scheduled_at ≤ now, still awaiting its outcome), the Last Action reflects the
-  // tour happening, aligned to the exact property being surfaced. This can never
-  // show a different property's tour than the primary Tour Follow-Up (§15).
-  const primaryDto = actions[0]
-  if (primaryDto && (primaryDto.title || "").trim().toLowerCase() === "tour follow-up" && primaryDto.propertyName) {
-    const rawPrimary = (nextActions || []).find((a: any) => String(a.id) === String(primaryDto.id))
-    const propId = rawPrimary ? rawPrimary.property_id : null
-    const tour = (tours || []).find(
-      (t: any) =>
-        propId != null &&
-        String(t.property_id ?? "") === String(propId) &&
-        (String(t.status ?? "scheduled") === "scheduled" || String(t.status ?? "") === "completed") &&
-        Number.isFinite(new Date(t.scheduled_at).getTime()) &&
-        new Date(t.scheduled_at).getTime() <= Date.now(),
-    )
-    if (tour) dto.lastAction = { title: "Toured", completedAt: str(tour.scheduled_at), propertyName: primaryDto.propertyName }
-  }
-
-  // Furthest application-phase Last Action, in canonical order (later milestones
-  // win). Derived from durable state + the property-scoped rows — never fabricated:
-  //   • a completed Get Invoice Details → deriveLastAction already surfaced it
-  //     ("Got Invoice Details · Property") — leave it (the terminal record).
-  //   • else a completed Confirm Lease → "Lease Signed · Property".
-  //   • else an application outcome (leads.application_status) → the fully-contextual
-  //     application label ("Application Approved · Property", "Application Still
-  //     Pending · Property", …), anchored on the check_application row (open for
-  //     Pending — re-dated, not completed; completed for the terminal outcomes).
-  // Each is property-scoped to the Top Pick and never clobbers a later milestone.
-  const forLead = (nextActions || []).filter((a: any) => String(a.lead_id) === String(lead.id))
-  const isKey = (a: any, key: string, title: string) =>
-    String(a.action_key ?? "") === key || String(a.title ?? "").trim().toLowerCase() === title
-  const completedInvoice = forLead.some((a: any) => (a.completed === true || a.status === "completed") && isKey(a, "get_invoice_details", "get invoice details"))
-  const completedLease = forLead
-    .filter((a: any) => (a.completed === true || a.status === "completed") && isKey(a, "confirm_lease", "confirm lease") && !!str(a.completed_at))
-    .sort((x: any, y: any) => (str(x.completed_at)! < str(y.completed_at)! ? 1 : -1))[0]
-  const appStatus = str(lead.application_status)
-  if (completedInvoice) {
-    // deriveLastAction already produced "Got Invoice Details · Property" — terminal.
-  } else if (completedLease) {
-    dto.lastAction = { title: "Lease Signed", completedAt: str(completedLease.completed_at), propertyName: str(completedLease.property_name) }
-  } else if (isApplicationStatus(appStatus)) {
-    const check = forLead
-      .filter((a: any) => isKey(a, "check_application", "check app"))
-      .sort((x: any, y: any) => ((str(x.completed_at) ?? "") < (str(y.completed_at) ?? "") ? 1 : -1))[0]
-    if (check) {
-      const done = check.completed === true || check.status === "completed"
-      dto.lastAction = {
-        title: APPLICATION_LAST_ACTION_LABELS[appStatus],
-        completedAt: done ? str(check.completed_at) : null,
-        propertyName: str(check.property_name),
-      }
-    }
-  }
+  // THE THREE LAST ACTION MILESTONE OVERRIDES — "Toured · Property", "Lease Signed · Property"
+  // and the application-outcome labels — MOVED to lib/leads/workflowState → applyMilestoneLabel,
+  // in the same order and with the same conditions. They ran here alone, which is why leads #84
+  // and #90 read "Application Approved" in this payload and "Check App" in the CRM Lead Panel at
+  // the same moment. dto.lastAction above is the shared answer with all three already applied.
 
   const favoriteDtos: FavoriteDTO[] = (favorites || [])
     // GENUINE Client Favorites only — application-only identity rows stay hidden.

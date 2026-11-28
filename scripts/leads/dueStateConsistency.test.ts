@@ -181,7 +181,9 @@ async function main() {
       /openAction\.urgency != null[\s\S]{0,120}isPastDue\(openAction\.dueAt\)/.test(view))
 
     const dto = strip(read("lib/companion/leadToDto.ts"))
-    ok("the payload carries urgency for every action", /urgency: actionUrgency\(str\(a\.due_at\), str\(a\.action_key\)\)/.test(dto))
+    ok("the payload carries urgency for every action",
+      /const urgency = actionUrgency\(str\(a\.due_at\), str\(a\.action_key\)\)/.test(dto) &&
+      /\n\s*urgency,\n/.test(dto))
     ok("…including the computed stage action", /urgency: ranked\.primary\.urgency/.test(dto))
     const contract = read("packages/companion-shared/src/leads/contract.ts")
     ok("…and the contract declares it, so zod cannot strip it",

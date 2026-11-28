@@ -4976,9 +4976,11 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
                   lead={selectedLead}
                   topMatches={topMatches}
                   nextActions={localNextActions}
-                  // The same outreach record the Companion payload is built from, so the panel's
-                  // Last Action and status pill derive from identical inputs.
+                  // The same outreach record and the same tour rows the Companion payload is
+                  // built from, so the panel's Last Action and status pill derive from identical
+                  // inputs — including the "Toured · Property" milestone, which needs the tours.
                   latestOutreach={outreachFor(selectedLead.id)}
+                  tours={localTours}
                   setNextActions={setLocalNextActions}
                   favorites={localFavorites}
                   agent={agent}

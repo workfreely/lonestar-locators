@@ -165,6 +165,7 @@ export default function LeadPanel({
   onPendingEditHandled,
   timeZone,
   latestOutreach,
+  tours = [],
 }: {
   lead: any
   topMatches?: any[]
@@ -190,6 +191,10 @@ export default function LeadPanel({
   // Last Action and the resting status from identical inputs. Omitted → no attempt is known, and
   // the derivation simply has one fewer candidate.
   latestOutreach?: LatestOutreach
+  // THIS lead's lead_tours rows. Only the "Toured · Property" Last Action needs them, and only
+  // while a per-property Tour Follow-Up is the surfaced action. The SAME rows the Companion
+  // payload is built with, so the two surfaces reach the same milestone label.
+  tours?: any[]
 }) {
   if (!lead) return null
 
@@ -565,6 +570,7 @@ export default function LeadPanel({
     actions: nextActions,
     automaticLabel: action,
     latestOutreach: latestOutreach ?? null,
+    tours,
   })
   const primaryAction = workflow.primary
 

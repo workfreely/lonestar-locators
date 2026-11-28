@@ -30,9 +30,13 @@
  *                    in the Lead Panel; Setup Tour read "Scheduled" in the Panel only.
  *
  *   Last Action    leadToDto's deriveLastAction — outreach attempts, completed rows, and a
- *                  "Lead Created" floor
- *                  LeadPanel's inline ternary — neither of the first two, so the same lead read
- *                  "Sent Text" in the Companion and showed nothing at all in the Panel.
+ *                  "Lead Created" floor — PLUS three milestone relabelling rules it applied
+ *                  afterwards ("Toured · Property", "Lease Signed · Property", and the
+ *                  application-outcome labels)
+ *                  LeadPanel's inline ternary — none of those, so the same lead read "Sent Text"
+ *                  in the Companion and showed nothing at all in the Panel, and leads #84 and #90
+ *                  read "Application Approved · Altitude at Brooks" in one and "Check App" in the
+ *                  other at the same moment.
  *
  * Everything here is PURE and I/O-free, so every surface can call it — server components, client
  * components and the payload builder alike — and so all of it is testable without a database.
@@ -43,6 +47,7 @@
  * label action titles either — formatWorkflowActionLabel still owns display wording.
  */
 import { rankLeadActions, actionUrgency, type ManualNextAction, type RankedAction } from "@/lib/nextActions"
+import { APPLICATION_LAST_ACTION_LABELS, isApplicationStatus } from "@bc/companion-shared"
 
 /** The urgency vocabulary, re-exported so a caller needs one import, not two. */
 export type ActionUrgency = RankedAction["urgency"]
@@ -289,6 +294,87 @@ export function actionStatusLabel(args: {
   return DEFAULT_ACTION_STATUS
 }
 
+/**
+ * THE MILESTONE RELABELLING, applied over the candidate-based answer above.
+ *
+ * Some Last Actions are not "the most recent completed row" but the MILESTONE that row represents
+ * — a completed check_application on an approved lead is not "Check App", it is "Application
+ * Approved", named for the property it was approved at. These rules used to sit in
+ * lib/companion/leadToDto, AFTER its deriveLastAction call, so only Beast Companion had them: the
+ * CRM Lead Panel showed "Check App" for the same lead at the same moment. Two live production
+ * leads (#84 and #90) read differently on the two surfaces for exactly this reason.
+ *
+ * ORDER IS PRESERVED EXACTLY as the Companion applied it, including the one case that looks odd:
+ *
+ *   1. "Toured · Property" — the surfaced Tour Follow-Up's OWN tour has happened. Property-scoped
+ *      to the action being surfaced, so it can never show a different property's tour.
+ *   2. a completed Get Invoice Details leaves the candidate answer alone — "Got Invoice Details ·
+ *      Property" is already the terminal record.
+ *   3. else a completed Confirm Lease → "Lease Signed · Property".
+ *   4. else an application outcome on leads.application_status → the contextual label, anchored on
+ *      the check_application row (OPEN for Still Pending, which is re-dated rather than completed;
+ *      completed for the terminal outcomes).
+ *
+ * `tours` is optional: without it rule 1 cannot fire and the other three still do, which is
+ * exactly what a caller that has no tours loaded would have shown anyway.
+ */
+function applyMilestoneLabel(
+  base: LastAction,
+  args: { lead: any; actions: any[]; tours?: any[]; primary: RankedAction },
+): LastAction {
+  const { lead, actions, tours = [], primary } = args
+  let out = base
+
+  // 1. Toured · Property.
+  const primaryRow = primary.manualAction as (Record<string, unknown> | undefined)
+  const primaryPropertyName = primaryRow ? str(primaryRow.property_name) : null
+  if (primary.title.trim().toLowerCase() === "tour follow-up" && primaryPropertyName) {
+    const propId = primaryRow?.property_id ?? null
+    const tour = (tours || []).find(
+      (t: any) =>
+        propId != null &&
+        String(t.property_id ?? "") === String(propId) &&
+        (String(t.status ?? "scheduled") === "scheduled" || String(t.status ?? "") === "completed") &&
+        Number.isFinite(new Date(t.scheduled_at).getTime()) &&
+        new Date(t.scheduled_at).getTime() <= Date.now(),
+    )
+    if (tour) out = { title: "Toured", completedAt: str(tour.scheduled_at), propertyName: primaryPropertyName, completedVia: null }
+  }
+
+  // 2–4. The application phase, in canonical order — later milestones win.
+  const forLead = (actions || []).filter((a: any) => String(a.lead_id) === String(lead.id))
+  const isKey = (a: any, key: string, title: string) =>
+    String(a.action_key ?? "") === key || String(a.title ?? "").trim().toLowerCase() === title
+  const completedInvoice = forLead.some(
+    (a: any) => (a.completed === true || a.status === "completed") && isKey(a, "get_invoice_details", "get invoice details"),
+  )
+  const completedLease = forLead
+    .filter((a: any) => (a.completed === true || a.status === "completed") && isKey(a, "confirm_lease", "confirm lease") && !!str(a.completed_at))
+    .sort((x: any, y: any) => (str(x.completed_at)! < str(y.completed_at)! ? 1 : -1))[0]
+  const appStatus = str(lead.application_status)
+
+  if (completedInvoice) {
+    // Terminal: the candidate answer already says "Got Invoice Details · Property".
+  } else if (completedLease) {
+    out = { title: "Lease Signed", completedAt: str(completedLease.completed_at), propertyName: str(completedLease.property_name), completedVia: null }
+  } else if (isApplicationStatus(appStatus)) {
+    const check = forLead
+      .filter((a: any) => isKey(a, "check_application", "check app"))
+      .sort((x: any, y: any) => ((str(x.completed_at) ?? "") < (str(y.completed_at) ?? "") ? 1 : -1))[0]
+    if (check) {
+      const done = check.completed === true || check.status === "completed"
+      out = {
+        title: APPLICATION_LAST_ACTION_LABELS[appStatus],
+        completedAt: done ? str(check.completed_at) : null,
+        propertyName: str(check.property_name),
+        completedVia: null,
+      }
+    }
+  }
+
+  return out
+}
+
 // ── THE WHOLE STATE, IN ONE CALL ────────────────────────────────────────────────────────────
 
 export type WorkflowState = {
@@ -317,8 +403,11 @@ export function deriveWorkflowState(args: {
   actions: ManualNextAction[] | any[]
   automaticLabel: string
   latestOutreach?: LatestOutreach
+  /** This lead's lead_tours rows. Only "Toured · Property" needs them; omitted, that one rule
+   *  cannot fire and the rest of the derivation is unaffected. */
+  tours?: any[]
 }): WorkflowState {
-  const { lead, actions, automaticLabel, latestOutreach = null } = args
+  const { lead, actions, automaticLabel, latestOutreach = null, tours = [] } = args
   const listFollowUpWaiting = isListFollowUpWaiting(lead, actions as any[], latestOutreach)
   const { primary, others } = rankLeadActions(lead, actions as ManualNextAction[], automaticLabel)
 
@@ -331,7 +420,9 @@ export function deriveWorkflowState(args: {
   const urgency = primary.urgency
 
   return {
-    lastAction: deriveLastAction(lead, actions as any[], latestOutreach),
+    lastAction: applyMilestoneLabel(deriveLastAction(lead, actions as any[], latestOutreach), {
+      lead, actions: actions as any[], tours, primary,
+    }),
     primary,
     others,
     dueAt: primary.dueAt,
