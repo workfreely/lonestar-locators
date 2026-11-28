@@ -20,7 +20,7 @@
  *   npx tsx scripts/leads/newLeadContactAction.test.ts
  */
 import { getStageWorkflowAction, createWorkflowActionIfNeeded } from "@/lib/workflowEngine"
-import { autoDueInDays, nextWorkingMorning } from "@/lib/workflow/autoDueDate"
+import { autoDueInDays, nextWorkingMorning, speedToLeadDue } from "@/lib/workflow/autoDueDate"
 import { rankLeadActions } from "@/lib/nextActions"
 
 let pass = 0, fail = 0
@@ -55,6 +55,9 @@ function mockClient(store: Store): any {
 
 // Local 9:00 AM on the given epoch, as an ISO instant (runtime-local — matches urgencyOf).
 const at9 = (ms: number) => { const x = new Date(ms); x.setHours(9, 0, 0, 0); return x.toISOString() }
+/** A moment later TODAY that has not yet passed — for the instant-level keys, where "today"
+ *  means "still ahead" and a fixed hour would flip with the real clock. */
+const laterToday = () => new Date(Date.now() + 30 * 60_000).toISOString()
 const todayLocalDate = (d: Date) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
 
@@ -65,7 +68,17 @@ async function run() {
 
   // 2. Due date = current local calendar day (workspace tz) and uses autoDueInDays(0)
   eq(todayLocalDate(new Date(spec!.dueAt)), todayLocalDate(new Date()), "2a. contact_lead due date = today (workspace tz)")
-  eq(spec!.dueAt, autoDueInDays(0, TZ), "2b. new-lead dueAt uses autoDueInDays(0)")
+  // SPEED TO LEAD, not autoDueInDays(0). This asserted autoDueInDays(0) until a23c2eae replaced
+  // it, and then passed or failed depending on the hour: before the working window opens, the
+  // clamp pushes "now + 10 minutes" to 09:00, which IS autoDueInDays(0) — so the stale assertion
+  // was green every morning and red every afternoon. Pinned to the helper the engine calls, with
+  // a tolerance because both sides read the clock a few milliseconds apart.
+  {
+    const want = new Date(speedToLeadDue(TZ)).getTime()
+    const got = new Date(spec!.dueAt).getTime()
+    ok(Math.abs(got - want) < 2_000, "2b. new-lead dueAt comes from speedToLeadDue, the engine's own helper")
+    ok(got > Date.now() - 1_000, "2c. …and it is never already in the past when the lead arrives")
+  }
 
   // 3/4/9. Ownership stamped from the parent lead (service-role: no auth.uid() involved)
   const store: Store = { lead: { workspace_id: "WS-1", owner_user_id: "U-1" }, existing: [], inserted: [] }
@@ -87,9 +100,12 @@ async function run() {
   const lead = { id: 1, crm_status: "new", next_action_date: null }
   const row = (over: Record<string, unknown>) => ({
     lead_id: 1, title: "Contact Lead", action_key: "contact_lead", action_type: "workflow",
-    priority: "medium", completed: false, status: "open", due_at: at9(Date.now()), ...over,
+    priority: "medium", completed: false, status: "open", due_at: laterToday(), ...over,
   })
-  eq(rankLeadActions(lead, [row({})], "Contact Lead").primary.urgency, "today", "5. same-day contact_lead → today")
+  // STILL AHEAD, not merely on today's date. contact_lead is compared as an INSTANT (speed to
+  // lead is a ten-minute promise, not a day), so a fixed 9:00 AM was "today" before nine and
+  // "overdue" after it — the assertion moved with the clock rather than with the code.
+  eq(rankLeadActions(lead, [row({})], "Contact Lead").primary.urgency, "today", "5. a contact_lead still ahead of its deadline → today")
   eq(rankLeadActions(lead, [row({})], "Contact Lead").primary.title, "Contact Lead", "5b. persisted contact_lead is primary")
   eq(rankLeadActions(lead, [row({ due_at: at9(Date.now() - 86_400_000) })], "Contact Lead").primary.urgency, "overdue", "6. previous-day contact_lead → overdue")
   eq(rankLeadActions(lead, [row({ completed: true })], "Contact Lead").primary.urgency, "none", "7. completed contact_lead excluded (urgency none)")
