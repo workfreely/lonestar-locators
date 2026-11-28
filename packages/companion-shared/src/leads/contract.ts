@@ -109,13 +109,32 @@ export const nextActionSchema = z.object({
   completedAt: z.string().nullish(),
   propertyName: z.string().nullish(),
   /**
-   * Resting status label for this open action, when it differs from the default
-   * Pending/Overdue derivation — e.g. a New lead's Follow Up that came from a
-   * "No Answer" ("No Answer") or a sent text ("Waiting for Reply"). Overdue still
-   * wins when the due date passes (decided in the panel from dueAt). Nullish for
-   * ordinary actions, which stay Pending/Overdue.
+   * The RESTING STATUS of this open action, already decided: "Waiting for Reply", "No Answer",
+   * "Scheduled", "Waiting on Client", "Overdue", or the default "In Progress".
+   *
+   * DERIVED CRM-SIDE, not here. lib/leads/workflowState → actionStatusLabel is the one function
+   * that answers this, and the CRM Lead Panel's pill calls the same one, so the two surfaces
+   * cannot disagree. The panel renders this string; it does not recompute it. Nullish only from a
+   * payload built before this field existed, which falls back to the default.
    */
   statusLabel: z.string().nullish(),
+  /**
+   * The DUE STATE of this action: "overdue" | "today" | "upcoming" | "none".
+   *
+   * It must be DECLARED here or it does not exist — zod strips unknown keys.
+   *
+   * ── WHY IT IS SENT RATHER THAN COMPUTED IN THE PANEL ────────────────────────────────────────
+   * The panel used to call isPastDue(dueAt) itself. That is a day-level comparison and takes only
+   * a timestamp, so it could not see which actions carry a REAL deadline rather than a 9 AM
+   * backstop — contact_lead (speed to lead) and send_list (the 24-hour rule) are compared as
+   * instants in lib/nextActions. The board and the Agenda read that rule, the panel read its own,
+   * and an action past its deadline showed OVERDUE in one place and "In Progress" in the other for
+   * the rest of the day.
+   *
+   * Nullish from an older payload; the panel then falls back to isPastDue, which is correct for
+   * every day-scheduled action and is all an older payload could tell it anyway.
+   */
+  urgency: z.enum(["overdue", "today", "upcoming", "none"]).nullish(),
   /**
    * The canonical workflow identity (setup_tour, check_application, follow_up_1 …), or null for a
    * manual task the locator created.

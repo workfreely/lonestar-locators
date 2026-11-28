@@ -107,6 +107,44 @@ function isTimestampLevel(action: { action_key?: string | null } | null | undefi
 }
 
 /**
+ * THE ONE PUBLIC ANSWER TO "is this action overdue, and how urgent is it?"
+ *
+ * Every surface reads its due state from here — the Lead Board and the Agenda through
+ * rankLeadActions below, the CRM Lead Panel directly, and Beast Companion from the value this
+ * computes and lib/companion/leadToDto ships in its payload.
+ *
+ * It exists because there were THREE implementations of "overdue" and they disagreed:
+ * this module's day-or-instant rule, a local getFollowUpStatus in components/crm/LeadPanel,
+ * and isPastDue in packages/companion-shared. The two copies were day-level and took only a
+ * timestamp, so neither could see TIMESTAMP_LEVEL_ACTION_KEYS. An action with a real deadline —
+ * contact_lead since speed-to-lead, send_list since the 24-hour rule — therefore read OVERDUE on
+ * the board and the Agenda while the Lead Panel and the Companion both said "In Progress" for the
+ * rest of the day. Same lead, same timestamp, two answers depending on where you looked.
+ *
+ * The action KEY is required, not optional, because it is what decides day-level versus
+ * instant-level. A caller holding only a timestamp genuinely cannot answer this question, and
+ * passing null says "day-level" explicitly rather than by omission.
+ */
+export function actionUrgency(
+  dueAt: string | null | undefined,
+  actionKey: string | null | undefined,
+  /** Injectable clock. Production never passes it; tests must, or they assert against the day
+   *  they happen to run on — the failure mode that let the last drift through unnoticed. */
+  now: Date = new Date(),
+): RankedAction["urgency"] {
+  return urgencyOf(dueAt ?? null, isTimestampLevel({ action_key: actionKey ?? null }), now)
+}
+
+/** Shorthand for the one question most callers ask of actionUrgency. */
+export function isActionOverdue(
+  dueAt: string | null | undefined,
+  actionKey: string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  return actionUrgency(dueAt, actionKey, now) === "overdue"
+}
+
+/**
  * Urgency bucket for a due timestamp.
  *
  * `exact` switches from day comparison to instant comparison. In exact mode an action is overdue
@@ -114,7 +152,7 @@ function isTimestampLevel(action: { action_key?: string | null } | null | undefi
  * day and "upcoming" otherwise — so a late-evening lead deferred to 9 AM tomorrow correctly reads
  * as upcoming rather than as something to chase tonight.
  */
-function urgencyOf(dueAt: string | null, exact = false): RankedAction["urgency"] {
+function urgencyOf(dueAt: string | null, exact = false, now: Date = new Date()): RankedAction["urgency"] {
   if (!dueAt) return "none"
   const d = new Date(dueAt)
 
@@ -123,15 +161,15 @@ function urgencyOf(dueAt: string | null, exact = false): RankedAction["urgency"]
   // non-date sentinels (payload fixtures use "t0"/"t1" ordering markers), and silently
   // reclassifying those would reorder actions that have nothing to do with this change.
   if (exact && !Number.isNaN(d.getTime())) {
-    if (d.getTime() < Date.now()) return "overdue"
-    const startOfToday = new Date()
+    if (d.getTime() < now.getTime()) return "overdue"
+    const startOfToday = new Date(now.getTime())
     startOfToday.setHours(0, 0, 0, 0)
     const startOfTomorrow = new Date(startOfToday.getTime())
     startOfTomorrow.setDate(startOfTomorrow.getDate() + 1)
     return d.getTime() < startOfTomorrow.getTime() ? "today" : "upcoming"
   }
 
-  const today = new Date()
+  const today = new Date(now.getTime())
   const day = new Date(d.getTime())
   today.setHours(0, 0, 0, 0)
   day.setHours(0, 0, 0, 0)

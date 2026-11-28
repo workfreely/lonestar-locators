@@ -199,7 +199,7 @@ console.log("\n6b. SHARED RANKING AND EVERY OTHER SURFACE ARE UNTOUCHED:")
     "lib/leads/actionRelevance.ts", "lib/leads/actionCompletion.ts",
     "lib/leads/stageTransition.ts",
     "lib/followup/gate.ts", "lib/followup/engine.ts", "lib/followup/autoEnroll.ts",
-    "components/crm/FollowUpRow.tsx", "components/crm/LeadCard.tsx", "lib/actionDisplay.ts",
+    "components/crm/FollowUpRow.tsx", "lib/actionDisplay.ts",
   ]
   for (const f of mustNotChange) ok(`untouched — ${f}`, !changed.includes(f), "MODIFIED")
 
@@ -224,6 +224,21 @@ console.log("\n6b. SHARED RANKING AND EVERY OTHER SURFACE ARE UNTOUCHED:")
   ok("…and the engine still only ever CHECKS-THEN-INSERTS, never updates a due date",
     /if \(existing && existing\.length > 0\) return null/.test(we) &&
     !/\.from\("lead_next_actions"\)\s*\n?\s*\.update\(/.test(we))
+  // components/crm/LeadCard.tsx LEFT THAT LIST in the shared-workflow-state release: it kept a
+  // fourth copy of the day-level due rule, used only when no actions list is supplied, and that
+  // copy was replaced with the one shared function. What Do First relies on from the card is that
+  // it reads the ranked primary and that primary's own urgency — asserted directly, as the two
+  // files below and the two in the next block already are.
+  const lc = readFileSync("components/crm/LeadCard.tsx", "utf8")
+  ok("components/crm/LeadCard.tsx — the card still takes its Next Action from the shared ranker",
+    /rankLeadActions\(/.test(lc) && /getNextAction\(lead\)/.test(lc))
+  ok("…and its urgency from that same ranked primary, never a second rule",
+    /rankedPrimary\s*\n?\s*\? rankedPrimary\.urgency/.test(lc) && !/function getFollowUpStatus/.test(lc))
+  ok("…with the no-actions fallback going through the shared function too",
+    /actionUrgency\(lead\.next_action_date, null\)/.test(lc))
+  ok("…and the card still writes nothing: no completion, no stage, no action row",
+    !/\.update\(/.test(lc) && !/\.insert\(/.test(lc) && !/crm_status:/.test(lc))
+
   const rt = readFileSync("app/api/admin/leads/update-stage/route.ts", "utf8")
   ok("update-stage — the successor is still created only on a REAL stage transition",
     /oldStage !== crm_status && \(!skipWorkflowAction/.test(rt))

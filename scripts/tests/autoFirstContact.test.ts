@@ -151,10 +151,21 @@ ok("Manually completed shows only for an explicit manual", /const known = comple
 ok("a NULL legacy row shows no method at all", /\{known && \(/.test(ui))
 ok("the method is written on the completed row", /completedPatch\(opts\.sentAt, AUTOMATED_CONTACT_VIA\)/.test(sync))
 // NEITHER SURFACE may still be substituting a title. The method travels in its own field.
+//
+// Both surfaces now get this from ONE derivation, lib/leads/workflowState → deriveLastAction, so
+// the field is asserted where it is produced and each surface is asserted to consume it. That is
+// stronger than the per-file check it replaces: when each had its own copy, one could have kept
+// carrying the method while the other quietly stopped.
+{
+  const shared = readFileSync("lib/leads/workflowState.ts", "utf8")
+  ok("the shared derivation carries the completion method in its own field", /completedVia/.test(shared))
+  ok("…and never renames the task to say it", !shared.includes("AUTOMATED_CONTACT_LABEL"))
+}
 for (const [file, what] of [["components/crm/LeadPanel.tsx", "the CRM panel"], ["lib/companion/leadToDto.ts", "Beast Companion"]] as const) {
   const src = readFileSync(file, "utf8")
   ok(`${what} no longer renames the task`, !src.includes("AUTOMATED_CONTACT_LABEL"))
-  ok(`${what} carries the completion method separately`, /completedVia/.test(src))
+  ok(`${what} takes its Last Action from the shared derivation`,
+    /from "@\/lib\/leads\/workflowState"/.test(src) && /(deriveLastAction|deriveWorkflowState)/.test(src))
 }
 
 // ── WIRED TO THE ACKNOWLEDGMENT, AND ONLY THERE ─────────────────────────────────────────────
@@ -204,10 +215,19 @@ ok("no arrow between the sections", !/→|&rarr;|ArrowRight/.test(line))
 const panel = readFileSync("components/crm/LeadPanel.tsx", "utf8")
 ok("the CRM renders the shared component", /<CompletedActionLine/.test(panel))
 ok("the divider and the blue Next Action button are untouched", /my-3\.5 border-t border-\[var\(--crm-border-soft\)\]/.test(panel) && /Next Action<\/span>/.test(panel))
-ok("Beast Companion receives the same completion method", readFileSync("lib/companion/leadToDto.ts", "utf8").includes("completedVia: contactVia"))
-ok("and Companion's titles are the tasks' own names", (() => {
+// Both surfaces receive the same method and the same titles, because there is one derivation
+// behind them. These two moved from lib/companion/leadToDto to lib/leads/workflowState when the
+// CRM Lead Panel was pointed at the same code.
+ok("the completion method is read from the row that recorded it",
+  readFileSync("lib/leads/workflowState.ts", "utf8").includes("completedVia: contactVia"))
+ok("and every task keeps its own name", (() => {
+  const shared = readFileSync("lib/leads/workflowState.ts", "utf8")
+  return shared.includes('title: "Contact Lead"') && shared.includes("candidates.push({ title, completedAt: at")
+})())
+ok("…with the Companion and the CRM panel both reading that one answer", (() => {
   const dto = readFileSync("lib/companion/leadToDto.ts", "utf8")
-  return dto.includes('title: "Contact Lead"') && dto.includes("candidates.push({ title, completedAt: at")
+  const panel = readFileSync("components/crm/LeadPanel.tsx", "utf8")
+  return /lastAction: deriveLastAction\(/.test(dto) && /workflow\.lastAction/.test(panel)
 })())
 
 // ── OUTBOUND ATTRIBUTION IN A SELF-CONVERSATION ─────────────────────────────────────────────

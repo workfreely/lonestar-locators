@@ -263,20 +263,26 @@ console.log("\nAN EXISTING DEADLINE IS NEVER REWRITTEN (refresh / reopen / re-en
 }
 
 // ── 6. LAST ACTION ──────────────────────────────────────────────────────────────────────────
+// The derivation MOVED to lib/leads/workflowState in the shared-workflow-state release, so the
+// CRM Lead Panel could call the same one. These assertions follow it there, unchanged in
+// substance, and one is added: the payload builder must no longer keep a copy.
+const ws = strip(read("lib/leads/workflowState.ts"))
 console.log("\nLAST ACTION reports the attempt that was actually made:")
 {
   ok("the outreach title is no longer gated on crm_status === 'new'",
-    !/crm_status \?\? "new"\) !== "new"\) return null/.test(dto))
+    !/crm_status \?\? "new"\) !== "new"\) return null/.test(ws))
   ok("…and the gate's removal is explained where it was",
-    /IT IS NOT GATED ON THE STAGE ANY MORE/.test(read("lib/companion/leadToDto.ts")))
+    /IT IS NOT GATED ON THE STAGE/.test(read("lib/leads/workflowState.ts")))
   ok("an exact timestamp tie goes to the real completion, not the attempt",
-    /\(x\.isAttempt \? 1 : 0\) - \(y\.isAttempt \? 1 : 0\)/.test(dto))
+    /\(x\.isAttempt \? 1 : 0\) - \(y\.isAttempt \? 1 : 0\)/.test(ws))
   ok("the Lead Created fallback is still only reached when there is NO activity",
-    /if \(candidates\.length === 0\)/.test(dto) && /title: "Lead Created"/.test(dto))
+    /if \(candidates\.length === 0\)/.test(ws) && /title: "Lead Created"/.test(ws))
   ok("the attempt is still only a CANDIDATE — it competes on its timestamp",
-    /candidates\.push\(\{ title: outreachTitle/.test(dto))
-  ok("the internal marker never reaches the DTO",
-    /const \{ title, completedAt, propertyName, completedVia \} = candidates\[0\]/.test(dto))
+    /candidates\.push\(\{\s*title: outreachTitle/.test(ws))
+  ok("the internal marker never reaches the caller",
+    /const \{ title, completedAt, propertyName, completedVia \} = candidates\[0\]/.test(ws))
+  ok("and the payload builder keeps NO copy of it",
+    !/function deriveLastAction/.test(dto) && /from "@\/lib\/leads\/workflowState"/.test(dto))
 }
 
 // ── 7. NOTHING IS LEAD-SPECIFIC ─────────────────────────────────────────────────────────────

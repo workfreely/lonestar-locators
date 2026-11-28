@@ -175,7 +175,14 @@ console.log("\n8. The Companion accordion:")
 {
   const view = strip(read("apps/beast-companion/src/sidepanel/lead/LeadPanelView.tsx"))
   ok("a Client History SectionCard exists", /title="Client History"/.test(view))
-  ok("…COLLAPSED by default", /title="Client History"\s+defaultOpen=\{false\}/.test(view))
+  // EXPANDED by default since ef01e136 ("the sections open expanded"), which flipped both this
+  // and Credit Screening on purpose and did not update this guard. Pinned to what the section is
+  // now, and still pinned: `defaultOpen` with no `={false}`, plus the two properties that make
+  // the default meaningful — it stays freely collapsible, and the per-lead key below remounts it
+  // so every lead opens expanded rather than inheriting the last one's toggle.
+  ok("…EXPANDED by default", /title="Client History" defaultOpen>/.test(view))
+  ok("…and remounted per lead, so the default actually applies to each one",
+    /key=\{`client-history-\$\{lead\.id\}`\}[^>]*title="Client History"/.test(view))
   ok("…using the existing SectionCard primitive (no new accordion)",
     /<SectionCard[^>]*title="Client History"/.test(view))
   ok("…positioned directly after Credit Screening",
@@ -186,9 +193,13 @@ console.log("\n8. The Companion accordion:")
     /new Date\(b\.occurredAt\)\.getTime\(\) - new Date\(a\.occurredAt\)\.getTime\(\)/.test(strip(read("lib/companion/leadToDto.ts"))))
   ok("…and a seeded value shows alone, with no arrow out of nothing",
     /c\.from \? `\$\{c\.from\} → \$\{c\.to \|\| "—"\}` : c\.to \|\| "—"/.test(view))
-  // Credit Screening must be exactly as it was.
-  ok("Credit Screening is unchanged and still collapsed",
-    /title="Credit Screening"\s+defaultOpen=\{false\}/.test(view))
+  // Credit Screening must still match Client History: ef01e136 opened both, for the stated
+  // reason that these figures decide which properties a renter can be shown at all, so they are
+  // worth a click to HIDE rather than a click to see. The guard is that the two agree.
+  ok("Credit Screening is expanded by default too, and the reason is recorded",
+    /title="Credit Screening"/.test(view) &&
+    !/title="Credit Screening"\s*\n?\s*defaultOpen=\{false\}/.test(view) &&
+    /EXPANDED BY DEFAULT/.test(read("apps/beast-companion/src/sidepanel/lead/LeadPanelView.tsx")))
 
   // The empty state is a plain statement of fact, not an aside — muted by token,
   // never italic.

@@ -11,6 +11,10 @@ import { getArchiveReasonLabel } from "@/lib/leads/archiveReasons"
 import { holdFollowUpInstant } from "@/lib/leads/holdWorkflow"
 import { clientCommuteCriterion } from "@/lib/commute/commuteReason"
 import { SOURCE_LABELS, type CriteriaSource } from "@/lib/leads/criteriaHistory"
+import {
+  deriveLastAction, actionStatusLabel, actionUrgency, isListFollowUpWaiting,
+  type LatestOutreach as SharedLatestOutreach,
+} from "@/lib/leads/workflowState"
 
 // Phase 2 — active-client bridge payload (CRM page → content script → panel).
 //
@@ -73,15 +77,10 @@ export type CompanionActiveClientPayload = {
   automatedTexting?: { authorized: boolean; enrolled: boolean }
 }
 
-// The lead's most recent NON-successful outreach (a No-Answer call or a sent
-// text) from lead_timeline — the discriminator that turns an otherwise-identical
-// New-lead Follow Up into "Called — No Answer" / Status "No Answer" vs "Sent
-// Text" / Status "Waiting for Reply". Null when the lead has had no such outreach.
-export type LatestOutreach = {
-  type: "contact_attempt" | "text_sent" | string
-  method: "call" | "text" | "email" | string | null
-  occurredAt: string
-} | null
+// The lead's most recent NON-successful outreach, from lead_timeline. DEFINED ONCE, in
+// lib/leads/workflowState, alongside the Last Action and status rules that read it; re-exported
+// under the same name so the CRM's existing importers (DashboardClient) need no change.
+export type LatestOutreach = SharedLatestOutreach
 
 function str(v: unknown): string | null {
   if (v === null || v === undefined) return null
@@ -147,102 +146,11 @@ function buildInvoiceSummary(lead: any) {
   return hasAny ? summary : null
 }
 
-// The most recent NON-successful outreach, expressed as its Last Action title.
-//
-// ── IT IS NOT GATED ON THE STAGE ANY MORE ───────────────────────────────────────────────────
-// This used to require crm_status === "new", which made it unreachable in practice. The one
-// path that records these events — recordPendingOutreach, for a call that went unanswered or a
-// text that was sent — advances the lead New → Contacted in the SAME call. So by the time
-// anything re-read the lead, its stage was never "new", the attempt was discarded, and a lead
-// that had genuinely been texted fell through to the "Lead Created" fallback. A repeat attempt
-// on an already-Contacted lead was discarded for the same reason.
-//
-// An outbound attempt is the last thing the locator did, whatever stage the lead is in, so it
-// competes on its timestamp like every other candidate. It is still only a CANDIDATE: a genuine
-// first contact or any completed action with a later timestamp outranks it.
-function outreachLastActionTitle(lead: any, latestOutreach: LatestOutreach): string | null {
-  if (!latestOutreach) return null
-  return latestOutreach.type === "text_sent" ? "Sent Text" : "Called — No Answer"
-}
-
-// Last Action = the most recent thing the locator DID on this lead. Mirrors the
-// CRM Lead Panel's derivation (components/crm/LeadPanel.tsx): first contact is
-// signaled by the persisted first_text_sent_at (there is no completed "Contact
-// Lead" row — the timestamp IS the completion), and any genuinely completed
-// lead_next_actions row competes on its completed_at. The most recent wins.
-//
-// A still-New lead's pending outreach ALSO competes here now: a No-Answer call
-// ("Called — No Answer") or a sent text ("Sent Text"), timestamped by the
-// lead_timeline event. It is NOT a completion (the lead stays New, nothing
-// advances) but it IS the last thing done, so it surfaces as the Last Action.
-// Brand-new lead with no outreach → null (the panel hides Last Action).
-function deriveLastAction(
-  lead: any,
-  nextActions: any[] = [],
-  latestOutreach: LatestOutreach = null,
-): { title: string; completedAt: string | null; propertyName: string | null; completedVia: string | null } | null {
-  // `isAttempt` marks the outbound-attempt candidate so an exact timestamp tie resolves in
-  // favour of a real completion (see the sort below). It never reaches the DTO.
-  const candidates: { title: string; completedAt: string; propertyName: string | null; completedVia: string | null; isAttempt?: boolean }[] = []
-
-  const firstContact = str(lead.first_text_sent_at)
-  if (firstContact) {
-    // WHO reached them, carried alongside the title rather than instead of it: the task is
-    // always "Contact Lead", and completedVia says whether a person or the Follow-Up Agent
-    // finished it. Null for a legacy row, which then shows no method at all.
-    const contactVia =
-      (nextActions || []).find(
-        (a: any) =>
-          String(a.lead_id) === String(lead.id) &&
-          String(a.action_key ?? "").toLowerCase() === "contact_lead" &&
-          (a.completed === true || a.status === "completed"),
-      )?.completed_via ?? null
-    candidates.push({
-      title: "Contact Lead",
-      completedAt: firstContact,
-      propertyName: null,
-      // Carried to Companion so it renders the SAME completed state the CRM does — the green
-      // check, the timestamp, and the method on its own line.
-      completedVia: contactVia,
-    })
-  }
-
-  const outreachTitle = outreachLastActionTitle(lead, latestOutreach)
-  if (outreachTitle && latestOutreach) candidates.push({ title: outreachTitle, completedAt: latestOutreach.occurredAt, propertyName: null, completedVia: null, isAttempt: true })
-
-  for (const a of nextActions || []) {
-    if (String(a.lead_id) !== String(lead.id)) continue
-    const done = a.completed === true || a.status === "completed"
-    const at = str(a.completed_at)
-    const title = str(a.title)
-    // Per-property completions (Tour Scheduled = setup_tour, Guest Card Sent =
-    // email_guest_card) carry their Favorite name so the Last Action line can read
-    // "Tour Scheduled · The Foundry". Non-property actions have none (stays null).
-    if (done && at && title) {
-      // EVERY action keeps its own name. Build List stays Build List, Send Guest Cards stays
-      // Send Guest Cards; the completion method travels beside the title, never over it.
-      candidates.push({ title, completedAt: at, propertyName: str(a.property_name), completedVia: str(a.completed_via) })
-    }
-  }
-
-  // Lowest-priority fallback: the lead's own creation. Any real activity above
-  // ALWAYS takes precedence (this is only reached when there is none), so a lead
-  // is never blank. This is the actual created_at event — NOT a stage-derived or
-  // invented action. If created_at is somehow absent, stay null (can't invent).
-  if (candidates.length === 0) {
-    const createdAt = str(lead.created_at)
-    return createdAt ? { title: "Lead Created", completedAt: createdAt, propertyName: null, completedVia: null } : null
-  }
-  // Newest first. An EXACT tie goes to the completion rather than the attempt: completing a
-  // Contact FU writes its text_sent timeline event and the row's completed_at from the same
-  // timestamp, and "Contact FU1" is the more informative of the two.
-  candidates.sort((x, y) => {
-    if (x.completedAt !== y.completedAt) return x.completedAt < y.completedAt ? 1 : -1
-    return (x.isAttempt ? 1 : 0) - (y.isAttempt ? 1 : 0)
-  })
-  const { title, completedAt, propertyName, completedVia } = candidates[0]
-  return { title, completedAt, propertyName, completedVia }
-}
+// LAST ACTION, and the outreach title that feeds it, MOVED to lib/leads/workflowState so the
+// CRM Lead Panel derives them from the same code this payload does — it previously had its own,
+// narrower version with neither the attempt candidate nor the "Lead Created" floor, and showed
+// nothing at all where this showed "Sent Text". Nothing about the derivation changed in the
+// move; deriveLastAction is imported at the top of this file.
 
 // Build the read-only DTO the Companion renders, from a CRM `leads` row + its
 // open `lead_next_actions` rows. Mirrors the Lead Panel's own field derivations
@@ -322,46 +230,18 @@ export function buildActiveClientPayload(
    *  charge and the two ages below the way credit_history gates the two balances. */
   const criminalBackground = str(lead.criminal_background)
 
-  // Resting Status for a still-New lead's pending-outreach Follow Up (Overdue,
-  // decided in the panel from dueAt, still wins). "No Answer" for a No-Answer
-  // call; "Waiting for Reply" for a sent text. Null → the action stays Pending.
-  const pendingFollowUpStatus: string | null =
-    crmStatus === "new" && latestOutreach && !str(lead.first_text_sent_at)
-      ? latestOutreach.type === "text_sent"
-        ? "Waiting for Reply"
-        : "No Answer"
-      : null
-
-  // List Sent follow-up "Waiting for Reply" — reuses the SAME text_sent →
-  // latestOutreach mechanism as the New-lead flow. Once the locator has SENT the
-  // current sequence's latest follow-up, the newly-open successor shows "Waiting
-  // for Reply" until its own due time passes (the panel's Overdue precedence then
-  // wins). Anchored on a text_sent outreach at-or-after the most recently COMPLETED
-  // follow-up, so a fresh FU1 (nothing sent yet) and any stale New-lead text never
-  // trigger it. Never stored — derived only. Pending/Overdue logic is untouched.
-  const FOLLOW_UP_KEYS = new Set(["follow_up_1", "follow_up_2", "follow_up_3", "final_follow_up"])
-  // Pre-list contact chase keys — resting status via pendingFollowUpStatus (not the
-  // post-list followUpWaitingStatus path). Separate from FOLLOW_UP_KEYS on purpose.
-  const CONTACT_FOLLOW_UP_KEYS = new Set(["contact_follow_up_1", "contact_follow_up_2", "contact_follow_up_3"])
-  const lastCompletedFollowUpAt =
-    (nextActions || [])
-      .filter(
-        (a) =>
-          String(a.lead_id) === String(lead.id) &&
-          (a.completed === true || a.status === "completed") &&
-          FOLLOW_UP_KEYS.has(String(a.action_key)) &&
-          !!str(a.completed_at),
-      )
-      .map((a) => str(a.completed_at) as string)
-      .sort()
-      .pop() ?? null
-  const followUpWaitingStatus: string | null =
-    crmStatus === "list_sent" &&
-    latestOutreach?.type === "text_sent" &&
-    lastCompletedFollowUpAt != null &&
-    latestOutreach.occurredAt >= lastCompletedFollowUpAt
-      ? "Waiting for Reply"
-      : null
+  // ACTION STATUS is derived by lib/leads/workflowState → actionStatusLabel, the same function
+  // the CRM Lead Panel's pill now calls. The three local derivations this replaces —
+  // pendingFollowUpStatus, the FOLLOW_UP_KEYS/CONTACT_FOLLOW_UP_KEYS sets and
+  // followUpWaitingStatus — matched on action_key and produced a set of labels the Panel did not
+  // have, while the Panel matched on the display TITLE and produced labels this did not. The
+  // merged function is the union of both, keyed on action_key.
+  //
+  // One behaviour change came with the merge, and it is a fix: the chase's resting status was
+  // gated on crm_status === "new", which recordPendingOutreach made unreachable by advancing the
+  // lead to Contacted in the same call — so "Waiting for Reply" never survived a refresh. It now
+  // holds across {new, contacted} until the lead is genuinely reached.
+  const listFollowUpWaiting = isListFollowUpWaiting(lead, nextActions || [], latestOutreach)
 
   const dto: LeadSummaryDTO = {
     id: lead.id,
@@ -530,14 +410,21 @@ export function buildActiveClientPayload(
       // treated as the workflow's — fail closed, so a stray row can never be mistaken for a
       // personal reminder and demoted out of the headline.
       isManual: !a.action_key && String(a.action_type ?? "").toLowerCase() === "manual",
-      statusLabel:
-        // Pre-list contact chase (retired contacted_follow_up + Contact FU1/2/3):
-        // the resting "No Answer" / "Waiting for Reply" status, same as before.
-        a.action_key === "contacted_follow_up" || CONTACT_FOLLOW_UP_KEYS.has(String(a.action_key))
-          ? pendingFollowUpStatus
-          : FOLLOW_UP_KEYS.has(String(a.action_key))
-          ? followUpWaitingStatus
-          : null,
+      // THE DUE STATE AND THE RESTING STATE, COMPUTED HERE AND SHIPPED.
+      //
+      // The Companion used to compute "Overdue" itself, with isPastDue — a second, day-level
+      // implementation that could not see which actions carry a real deadline rather than a day
+      // backstop, so a Send List or Contact Lead past its time read OVERDUE on the Lead Board and
+      // "In Progress" in the Companion for the rest of the day. It now renders what this sends.
+      urgency: actionUrgency(str(a.due_at), str(a.action_key)),
+      statusLabel: actionStatusLabel({
+        urgency: actionUrgency(str(a.due_at), str(a.action_key)),
+        actionKey: str(a.action_key),
+        crmStatus,
+        firstContactAt: str(lead.first_text_sent_at),
+        latestOutreach,
+        listFollowUpWaiting,
+      }),
     }))
 
   // ONE definition of Primary Next Action. Rank the real open rows AND the automatic
@@ -608,6 +495,18 @@ export function buildActiveClientPayload(
           // THE STAGE'S OWN ACTION. It carries no action_key (there is no row behind it), which is
           // precisely why isManual has to be stated rather than inferred.
           isManual: false,
+          // The same two fields every real row carries, so the panel never has to tell the
+          // computed entry apart from a persisted one to know its due state. The ranker already
+          // decided this one's urgency; read it rather than recomputing.
+          urgency: ranked.primary.urgency,
+          statusLabel: actionStatusLabel({
+            urgency: ranked.primary.urgency,
+            actionKey: null,
+            crmStatus,
+            firstContactAt: str(lead.first_text_sent_at),
+            latestOutreach,
+            listFollowUpWaiting,
+          }),
         },
         ...orderedOpen,
       ]

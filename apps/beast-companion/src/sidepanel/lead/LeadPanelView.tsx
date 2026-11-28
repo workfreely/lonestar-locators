@@ -374,10 +374,22 @@ export function LeadPanelBody({
         : new Date(preliminary.dueAt).getTime() > new Date(openAction.dueAt).getTime()
           ? "after"
           : "none";
-  // Status is derived from the DUE TIMESTAMP, never a priority flag — a future
-  // due (e.g. Tomorrow) can never read as "Overdue". Overdue = the due instant
-  // has already passed; otherwise it is still Pending.
-  const overdue = openAction ? isPastDue(openAction.dueAt) : false;
+  // DUE STATE COMES FROM THE PAYLOAD. lib/leads/workflowState → actionUrgency decides it, the
+  // same function the Lead Board, the Agenda and the CRM Lead Panel read, so this panel can no
+  // longer disagree with them.
+  //
+  // It used to call isPastDue(dueAt) here. That is a day comparison over a bare timestamp, so it
+  // could not see which actions carry a REAL deadline rather than a 9 AM backstop: Contact Lead
+  // (speed to lead) and Send List (the 24-hour rule) are compared as instants. Past its deadline,
+  // either one showed OVERDUE on the board and "In Progress" here for the rest of the day.
+  //
+  // isPastDue remains the fallback for a payload built before `urgency` existed — day-level is
+  // right for every other action, and is all such a payload could tell us.
+  const overdue = openAction
+    ? openAction.urgency != null
+      ? openAction.urgency === "overdue"
+      : isPastDue(openAction.dueAt)
+    : false;
   const sc = lead.searchCriteria;
   const cs = lead.creditScreening;
   // Last Action — the most recently completed workflow action (canonical, from
@@ -434,8 +446,12 @@ export function LeadPanelBody({
   // Renewal Follow-Up (canonical lease_follow_up) is scheduled months out — while it
   // isn't due yet its Status reads "Scheduled" rather than "In Progress"; once the
   // due date arrives the existing overdue handling takes over.
+  //
+  // The TITLE match stays only as the fallback for a payload with no statusLabel. The label
+  // itself now arrives decided (actionStatusLabel keys "Scheduled" off lease_follow_up, and off
+  // setup_tour and reconnect_client, which this local rule never covered).
   const isRenewalFollowUp = formatWorkflowActionLabel(openAction?.title ?? "") === "Renewal Follow-Up";
-  const scheduled = !!openAction && !overdue && isRenewalFollowUp;
+  const scheduled = !!openAction && !overdue && (openAction.statusLabel === "Scheduled" || isRenewalFollowUp);
 
   return (
     <div className="lp-body">
@@ -705,7 +721,12 @@ export function LeadPanelBody({
                   {formatWorkflowActionLabel(openAction.title)}
                 </Button>
               )}
-              <StatusPill tone={overdue ? "danger" : scheduled ? "muted" : openAction.statusLabel ? "accent" : "muted"}>
+              {/* UNCHANGED STYLING. actionStatusLabel always returns a string now, where the DTO
+                  used to send null for the ordinary case, so "accent" is keyed on the label being
+                  something OTHER than the default rather than on it merely being present — which
+                  is what `statusLabel ? …` meant when null was the default. Same three tones on
+                  the same three conditions as before. */}
+              <StatusPill tone={overdue ? "danger" : scheduled ? "muted" : openAction.statusLabel && openAction.statusLabel !== "In Progress" ? "accent" : "muted"}>
                 {overdue ? "Overdue" : scheduled ? "Scheduled" : openAction.statusLabel ?? "In Progress"}
               </StatusPill>
             </div>

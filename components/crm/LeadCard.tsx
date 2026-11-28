@@ -2,7 +2,7 @@
 
 import { useDraggable } from "@dnd-kit/core"
 import { getNextAction } from "@/lib/nextAction"
-import { rankLeadActions } from "@/lib/nextActions"
+import { rankLeadActions, actionUrgency } from "@/lib/nextActions"
 import { formatWorkflowActionLabel } from "@/lib/leads/workflowActionLabels"
 import { resolveGuestCardPrimary } from "@/lib/leads/guestCardAggregate"
 import { useState, useRef, useLayoutEffect } from "react"
@@ -45,16 +45,10 @@ function hasValue(v: unknown): boolean {
   return true
 }
 
-function getFollowUpStatus(date: string) {
-  if (!date) return "none"
-  const today = new Date()
-  const d = new Date(date)
-  today.setHours(0, 0, 0, 0)
-  d.setHours(0, 0, 0, 0)
-  if (d.getTime() < today.getTime()) return "overdue"
-  if (d.getTime() === today.getTime()) return "today"
-  return "upcoming"
-}
+// getFollowUpStatus was a fourth copy of the day-level due rule, kept here for the one case
+// below where no actions list is supplied and the card falls back to the lead's cached
+// next_action_date. actionUrgency with a null action key is that same rule — a computed stage
+// action has no key, so it is compared as a day — and it is now the only definition of it.
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -155,7 +149,7 @@ export default function LeadCard({
       : rankedPrimary
         ? rankedPrimary.urgency
         : lead.next_action_date
-          ? getFollowUpStatus(lead.next_action_date)
+          ? actionUrgency(lead.next_action_date, null)
           : "none"
 
   const nextClass =

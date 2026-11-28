@@ -172,25 +172,36 @@ console.log("\n10. THE UI ENTRY POINTS, AND WHAT STAYS HIDDEN:")
 
 console.log("\n11. REAGAN — the real scenario, simulated, her record untouched:")
 {
+  // CLOCK-RELATIVE, not calendar-absolute. The dates here were the real ones from her row when
+  // this was written (Oct 22 → deferred to Nov 10, with an Oct 29 reminder between them). Once
+  // the real calendar passed Nov 10 all three went into the past, and "neither is due yet" began
+  // failing on the date rather than on anything this test is about. The SHAPE is what matters —
+  // a deferral further out than a reminder, both still ahead — so the offsets are now computed
+  // from today and the assertions mean the same thing on any day they are run.
+  const DAY = 86_400_000
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const DEFERRED_TO = iso(Date.now() + 19 * DAY) // was Nov 10, 19 days after her Oct 22 row
+  const REMINDER_AT = iso(Date.now() + 7 * DAY)  // was Oct 29, 7 days after it
+  const SETUP_TOUR_DUE = iso(Date.now() - 1 * DAY)
   // Her ACTUAL live row, read earlier: lead 94, ready_to_tour, one open setup_tour.
-  const lead = { id: 94, crm_status: "ready_to_tour", next_action_date: "2026-10-22T02:22:05.162", held_at: null }
+  const lead = { id: 94, crm_status: "ready_to_tour", next_action_date: SETUP_TOUR_DUE, held_at: null }
   const setupTour = {
     id: 139, lead_id: 94, title: "Setup Tour", action_key: "setup_tour", action_type: "workflow",
     origin: "workflow", status: "open", completed: false, completed_at: null,
-    due_at: "2026-10-22T02:22:05.162+00:00", priority: "medium" as const, notes: null,
-    created_at: "2026-10-22T02:05:15Z",
+    due_at: SETUP_TOUR_DUE, priority: "medium" as const, notes: null,
+    created_at: iso(Date.now() - 2 * DAY),
   }
-  // Step 1 — defer Setup Tour to Nov 10. Date only; the policy decides, not the caller.
-  const deferral = decideTaskEdit(setupTour, { dueAt: "2026-11-10T15:00:00Z", notes: "Deployed; mother may tour on her behalf." })
-  ok("Setup Tour can be deferred to Nov 10", deferral.ok)
+  // Step 1 — defer Setup Tour out past the reminder. Date only; the policy decides, not the caller.
+  const deferral = decideTaskEdit(setupTour, { dueAt: DEFERRED_TO, notes: "Deployed; mother may tour on her behalf." })
+  ok("Setup Tour can be deferred", deferral.ok)
   ok("…changing only its schedule and notes",
     deferral.ok && JSON.stringify(Object.keys(deferral.patch).sort()) === JSON.stringify(["due_at", "notes"]))
   const deferred = { ...setupTour, ...(deferral.ok ? deferral.patch : {}) }
   // Step 2 — the Oct 29 Follow Up, exactly what createManualTask writes.
   const followUp = {
     id: 999, lead_id: 94, title: "Follow Up", action_key: null, action_type: "manual", origin: "custom",
-    status: "open", completed: false, completed_at: null, due_at: "2026-10-29T14:00:00+00:00",
-    priority: "medium" as const, notes: "Deployed; mother may tour on her behalf.", created_at: "2026-10-22T04:00:00Z",
+    status: "open", completed: false, completed_at: null, due_at: REMINDER_AT,
+    priority: "medium" as const, notes: "Deployed; mother may tour on her behalf.", created_at: iso(Date.now() - 2 * DAY),
   }
   const { primary, others } = rankLeadActions(lead, [deferred, followUp] as any, getNextAction(lead))
   ok("Follow Up becomes the PRIMARY action", primary.title === "Follow Up", primary.title)

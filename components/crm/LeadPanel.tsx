@@ -17,7 +17,7 @@ import { advanceBuildListToSearching } from "@/lib/leads/buildListWorkflow"
 import { isDemoLeadId } from "@/lib/demo/demoWorkspace"
 import LeadSourceBadge from "./LeadSourceBadge"
 import { ARCHIVE_REASONS } from "@/lib/leads/archiveReasons"
-import { rankLeadActions, isTourScheduled } from "@/lib/nextActions"
+import { deriveWorkflowState, type LatestOutreach } from "@/lib/leads/workflowState"
 import { getNextFollowUpAction, createWorkflowActionIfNeeded } from "@/lib/workflowEngine"
 import { autoDueInDays } from "@/lib/workflow/autoDueDate"
 import { followUpSuccessorDueAt } from "@/lib/workflow/moveDateCadence"
@@ -108,16 +108,11 @@ function formatRent(rent: string) {
   return formatted[0] ?? "Not listed"
 }
 
-function getFollowUpStatus(date: string) {
-  if (!date) return "none"
-  const today = new Date()
-  const d = new Date(date)
-  today.setHours(0, 0, 0, 0)
-  d.setHours(0, 0, 0, 0)
-  if (d.getTime() < today.getTime()) return "overdue"
-  if (d.getTime() === today.getTime()) return "today"
-  return "upcoming"
-}
+// getFollowUpStatus — THE PANEL'S OWN OVERDUE RULE — lived here. It was a day-level comparison
+// over a bare timestamp, so it could not see which actions carry a real deadline rather than a
+// 9 AM backstop, and this panel said "In Progress" about an action the Lead Board and the Agenda
+// were already showing as Overdue. lib/leads/workflowState → actionUrgency is now the one answer,
+// and every surface reads it.
 
 function formatStatus(status: string) {
   if (!status) return "New"
@@ -169,6 +164,7 @@ export default function LeadPanel({
   pendingEditActionId,
   onPendingEditHandled,
   timeZone,
+  latestOutreach,
 }: {
   lead: any
   topMatches?: any[]
@@ -189,6 +185,11 @@ export default function LeadPanel({
   // toast may point at a different lead than the one currently open).
   pendingEditActionId?: number | null
   onPendingEditHandled?: () => void
+  // THIS lead's most recent unanswered call / sent text, from lead_timeline. The SAME value the
+  // Companion payload is built with (DashboardClient's outreachFor), so the two surfaces derive
+  // Last Action and the resting status from identical inputs. Omitted → no attempt is known, and
+  // the derivation simply has one fewer candidate.
+  latestOutreach?: LatestOutreach
 }) {
   if (!lead) return null
 
@@ -551,67 +552,58 @@ export default function LeadPanel({
   const action = getNextAction(lead)
   const statusStyle = STATUS_STYLES[lead.crm_status] ?? "bg-gray-100 text-gray-700 border-gray-300"
 
-  // Rank the automatic stage action (labeled exactly as the existing
-  // button above always has) against this lead's open manual actions.
-  // Requirement 7: completing/adding a manual action never deletes or
-  // replaces the automatic one — this only decides which currently wins.
-  const { primary: primaryAction } = rankLeadActions(
-    { ...lead, next_action_date: nextActionDate },
-    nextActions,
-    action
-  )
+  // ONE DERIVATION, SHARED WITH EVERY OTHER SURFACE.
+  //
+  // It still ranks the automatic stage action (labelled exactly as the button above always has)
+  // against this lead's open manual actions, and completing or adding a manual action still never
+  // deletes or replaces the automatic one — deriveWorkflowState calls the same rankLeadActions
+  // this used to call directly, so that behaviour is unchanged. What it ADDS is the Last Action,
+  // the resting status and the due state, which this panel used to work out for itself and
+  // differently from Beast Companion.
+  const workflow = deriveWorkflowState({
+    lead: { ...lead, next_action_date: nextActionDate },
+    actions: nextActions,
+    automaticLabel: action,
+    latestOutreach: latestOutreach ?? null,
+  })
+  const primaryAction = workflow.primary
 
   // The Next Action card answers two questions in order: "what did I just do?"
   // (Last Action) and "what should I do next?" (Next Action).
   //
-  // Just contacted = the New → Contacted first-contact window (before any
-  // follow-up). Its completion timestamp is the PERSISTED first_text_sent_at,
-  // so the completed state survives a close/reopen and a refresh.
-  const justContacted =
-    lead.crm_status === "contacted" &&
-    (Number(lead.follow_up_count) || 0) === 0 &&
-    !!lead.first_text_sent_at
+  // justContacted, tourScheduled / completedSetupTourAt and completedContactVia all lived here,
+  // to build the three Last Action branches this panel used to have. deriveLastAction answers all
+  // three from the same rows and one rule — "Contact Lead" at the persisted first_text_sent_at,
+  // every completed row on its own completed_at, newest wins — and carries completedVia and the
+  // property name with whichever candidate won, so none of them needs restating.
+  //
+  // The direct rankLeadActions and isTourScheduled imports went with them: this panel now reaches
+  // the ranker through deriveWorkflowState, which calls it, so there is one entry point rather
+  // than four surfaces each calling it with slightly different arguments. isTourScheduled is
+  // still the shared tour-booked predicate — it is simply no longer used to derive a second Last
+  // Action here, and rankLeadActions still applies it inside the ranker.
 
-  // Last Action — the most recently completed action + when. First contact uses
-  // the persisted first_text_sent_at; a message action completed in place (its
-  // own button, via the return-to-focus stamp) uses completedAtTs.
-  // Tour scheduled ("Yes, Scheduled" completed the setup_tour row): Last Action is
-  // "Tour Scheduled" (derived from that completed row via the label system) and the
-  // Next Action is the newly-open Tour Follow-Up — NOT "none". Shares the exact
-  // predicate the Agenda/ranking use, so every surface agrees.
-  const tourScheduled = isTourScheduled(lead, nextActions as any)
-  const completedSetupTourAt = tourScheduled
-    ? (nextActions as any[]).find(
-        (a) =>
-          String(a.lead_id) === String(lead.id) &&
-          (a.completed === true || a.status === "completed") &&
-          (String(a.action_key ?? "").toLowerCase() === "setup_tour" ||
-            String(a.title ?? "").trim().toLowerCase() === "setup tour")
-      )?.completed_at ?? null
-    : null
-
-  // The completion METHOD, read from the row that recorded it. Never inferred from the stage,
-  // the wording or the time — those look identical whoever made contact. A legacy row has none,
-  // and then the indicator is simply not shown.
-  const completedContactVia: "manual" | "followup_agent" | null =
-    (nextActions as any[]).find(
-      (a) =>
-        String(a.lead_id) === String(lead.id) &&
-        String(a.action_key ?? "").toLowerCase() === "contact_lead" &&
-        (a.completed === true || a.status === "completed"),
-    )?.completed_via ?? null
-
-  const lastAction: { title: string; completedAt: string; completedVia: "manual" | "followup_agent" | null } | null =
-    justContacted && lead.first_text_sent_at
-      ? {
-          title: "Contact Lead",
-          completedAt: lead.first_text_sent_at,
-          completedVia: completedContactVia,
-        }
-      : completedAtTs
+  // LAST ACTION comes from the shared derivation. The three branches this replaces — first
+  // contact, the just-completed overlay, tour scheduled — were a narrower version of what
+  // deriveLastAction already works out from the same data: "Contact Lead" at first_text_sent_at,
+  // every completed row on its completed_at, newest wins. It also brings the two candidates this
+  // panel never had, which is why the same lead could read "Sent Text" in Beast Companion and
+  // show nothing at all here: an outbound ATTEMPT, and the "Lead Created" floor.
+  //
+  // completedAtTs STAYS, and is the one thing layered over the shared answer. It is not a second
+  // derivation: it is the return-to-focus stamp for an action completed in place a moment ago,
+  // live local state the database has not caught up with yet. It drops away on the next refetch,
+  // when the completed row itself becomes the newest candidate and says the same thing.
+  const lastAction: { title: string; completedAt: string; completedVia: "manual" | "followup_agent" | null; propertyName?: string | null } | null =
+    completedAtTs
       ? { title: primaryAction.title, completedAt: completedAtTs, completedVia: (primaryAction as any)?.completed_via ?? null }
-      : tourScheduled && completedSetupTourAt
-      ? { title: "Setup Tour", completedAt: completedSetupTourAt, completedVia: null }
+      : workflow.lastAction && workflow.lastAction.completedAt
+      ? {
+          title: workflow.lastAction.title,
+          completedAt: workflow.lastAction.completedAt,
+          completedVia: (workflow.lastAction.completedVia as "manual" | "followup_agent" | null) ?? null,
+          propertyName: workflow.lastAction.propertyName,
+        }
       : null
 
   // Next Action — the next OPEN, actionable task. Null when the primary was just
@@ -974,18 +966,12 @@ export default function LeadPanel({
                 </button>
                 <span className="w-24 flex-none text-right text-sm font-semibold">
                   {(() => {
-                    let s: string
-                    if (nextOpenAction.dueAt && getFollowUpStatus(nextOpenAction.dueAt) === "overdue") s = "Overdue"
-                    else {
-                      const t = nextOpenAction.title
-                      if (t === "Build List" || t === "Send List") s = "In Progress"
-                      else if (t === "Setup Tour") s = "Scheduled"
-                      else if (t === "Check App") s = "Waiting on Client"
-                      // Renewal Follow-Up is scheduled months out (canonical lease_follow_up);
-                      // the overdue branch above already flips it once its date arrives.
-                      else if (formatWorkflowActionLabel(t) === "Renewal Follow-Up") s = "Scheduled"
-                      else s = "In Progress"
-                    }
+                    // THE SHARED LABEL, not a local one. The rule this replaces matched on the
+                    // display TITLE and knew five cases; actionStatusLabel matches on action_key
+                    // and is the union of this set and the Companion's, so the two pills agree.
+                    // Every label this used to produce is still produced — plus "No Answer" and
+                    // "Waiting for Reply", which this panel could never say.
+                    const s = workflow.statusLabel
                     const c = s === "Overdue" ? "text-red-500" : "text-[var(--crm-text-primary)]"
                     return <span className={c}>{s}</span>
                   })()}
