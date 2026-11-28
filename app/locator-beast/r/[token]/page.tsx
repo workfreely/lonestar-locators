@@ -219,6 +219,42 @@ const CSS = `
 .lbr-wd--sel{background:var(--line-soft);color:var(--ink)}
 .lbr-wd--fac{background:var(--line-soft);color:var(--ink)}
 .lbr-wd--none{background:var(--line-soft);color:var(--ink)}
+/* MY TOP PICK — the agent's own recommendation, over the image's UPPER LEFT. The heart keeps
+   the upper right and the special keeps the lower left, so the three overlays never meet.
+   position:absolute means it costs the card no height at all.
+
+   TRANSLUCENT, NOT SOLID — AND STILL THE PAGE'S OWN NAVY. Filled opaquely it was the darkest,
+   hardest-edged thing on the card and won every glance against the photograph under it. The
+   image reads through, and the blur keeps the words legible over the busy part of a photo
+   rather than relying on opacity alone.
+
+   The same navy as the Next Steps circles and the View Property buttons, deliberately: a muted
+   slate was tried at 82% and, counter-intuitively, was both LESS see-through (18% of the photo
+   versus 28%) and less legible, because navy is dark enough that even at lower opacity it
+   darkens the area behind the text more. It also kept the badge on a palette the page already
+   runs on instead of introducing a fourth colour.
+
+   READABILITY IS THE FLOOR, AND IT SETS THE OPACITY. White text over a PURE WHITE photo is the
+   worst case a property image can present, and that case is what the alpha is solved against:
+
+        60%  4.23:1  fails
+        62%  4.50:1  exactly the threshold, no margin at all
+        65%  4.95:1  ← here
+        72%  6.21:1  where it started
+
+   62% is literally the lightest passing value, and that is precisely why it is not used: a
+   figure sitting exactly on 4.5 has nothing left for a blown-out highlight brighter than the
+   white it was solved against, or for subpixel antialiasing thinning the glyphs. 65% is the
+   lightest value with real margin. Over a black photo it is 17.8:1.
+
+   -webkit-backdrop-filter IS LOAD-BEARING: Safari and every iOS browser still need the prefix,
+   and this badge is looked at on a phone more than anywhere else. Without it the fill simply
+   stays flat there — readable, just not blurred. */
+.lbr-toppick{position:absolute;top:12px;left:12px;z-index:2;display:inline-flex;align-items:center;gap:6px;
+  background:rgba(14,37,69,.65);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+  color:#fff;font-size:12.5px;font-weight:700;line-height:1.2;
+  padding:6px 11px;border-radius:999px;white-space:nowrap;box-shadow:0 2px 8px rgba(6,18,38,.28)}
+.lbr-toppick svg{flex:none;color:var(--gold)}
 .lbr-check{color:var(--green);flex:none;margin-top:2px}
 .lbr-cardfoot{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-top:16px}
 .lbr-pl{font-size:12px;color:var(--muted)}
@@ -690,6 +726,12 @@ export default async function ClientRecommendationsPage({
   // separate read RPC so the core resolver signature stays stable. Failure is
   // non-fatal: the page still renders in the pre-Done state.
   const { data: tourStateData } = await supabase.rpc("lb_get_client_tour_state", { p_token_hash: tokenHash })
+  // THE AGENT'S "My Top Pick for You", as a position within this list. Read live from the lead
+  // and joined through this share's own items, so a pick that was cleared, moved, or whose
+  // property is no longer on the list comes back null and nothing renders. Best-effort: a
+  // failure here must never cost the client their recommendations.
+  const { data: agentTopPickData } = await supabase.rpc("lb_agent_top_pick_index", { p_token_hash: tokenHash })
+  const agentTopPickIndex = typeof agentTopPickData === "number" ? agentTopPickData : null
   const tourState = (Array.isArray(tourStateData) ? tourStateData[0] : tourStateData) as
     | { doneSelecting?: boolean; availability?: { tourType: TourType; dates: { date: string; windows: TourWindow[] }[] } | null }
     | null
@@ -784,6 +826,7 @@ export default async function ClientRecommendationsPage({
           </section>
 
           <RecommendationList
+            agentTopPickIndex={agentTopPickIndex}
             properties={properties}
             token={token}
             initialDoneSelecting={doneSelecting}

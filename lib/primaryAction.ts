@@ -1,3 +1,27 @@
+// ─── INVESTIGATED 2026-11-28: THIS IS AN ABANDONED FOUNDATION, NOT A SECOND LIVE RULE ───────
+//
+// It was flagged as "unused duplicate workflow logic" during the workflow-state unification,
+// because isPrimaryActionDue/isPrimaryActionOverdue below each hold a day-level date comparison
+// that LOOKS like a copy of the one in lib/nextActions. It is not a copy, and it is not a
+// consistency risk:
+//
+//   • NOTHING imports this module — not one product file, not one test. Verified by grep.
+//   • Its TABLE DOES NOT EXIST in production. `lead_primary_actions` is absent from the schema,
+//     and so is `leads.primary_action`; the migration this file mirrors was never applied.
+//   • It models a DIFFERENT shape. PrimaryAction carries its own `status`
+//     (due | scheduled | waiting | completed), and both predicates below return false unless
+//     status === "due" — a gate the live system has no equivalent of. The live model is
+//     zero-or-more lead_next_actions rows ranked against one computed stage action.
+//
+// So it cannot disagree with any surface, because it is never called and nothing is stored for
+// it to read. The design it prepared was superseded by lead_next_actions + rankLeadActions, and
+// the one answer to "is this action overdue?" is now lib/nextActions → actionUrgency, reached
+// through lib/leads/workflowState. Do not adopt anything here without deciding that question
+// again; it is kept, unmodified, only because deleting a documented architectural artifact is a
+// product decision rather than a cleanup.
+//
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+//
 // Foundation types for the future workflow engine (CRM v1.1.0, workflow
 // phase). Mirrors supabase/migrations/20260719010000_add_lead_primary_action.sql.
 //

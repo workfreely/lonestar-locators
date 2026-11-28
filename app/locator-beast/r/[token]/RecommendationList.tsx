@@ -167,14 +167,35 @@ function splitCardAddress(address: string): { street: string; locality: string }
   return { street: cleaned.slice(0, i).trim(), locality: cleaned.slice(i + 1).trim() }
 }
 
+/**
+ * THE PUBLIC "MY TOP PICK FOR YOU" BADGE — ON.
+ *
+ * The switch exists because the badge was briefly hidden while its placement over the photo was
+ * being decided; the translucency work that followed settled it, and it has been on ever since.
+ * The comment that used to sit here still described it as off, which it had not been since the
+ * badge went translucent — so this says what the value says.
+ *
+ * It stays a switch rather than being inlined, for the reason it was added: turning the badge off
+ * is then one word, where a deletion would throw away the JSX and the .lbr-toppick styles and
+ * have to be rebuilt and re-reviewed. Nothing else is gated by it — the locator's star, the
+ * column with its ownership trigger and ON DELETE SET NULL, and lb_agent_top_pick_index all run
+ * regardless of what this is set to.
+ */
+const SHOW_AGENT_TOP_PICK_BADGE = true
+
 export default function RecommendationList({
   properties,
   token,
   initialDoneSelecting = false,
   initialAvailability = null,
+  agentTopPickIndex = null,
 }: {
   properties: ClientProperty[]
   token: string
+  /** The position of the agent's "My Top Pick for You" within this list, or null for none.
+   *  READ-ONLY here: the client is shown the agent's recommendation and given no control over
+   *  it — there is no setter, no handler and no server route they could reach. */
+  agentTopPickIndex?: number | null
   /** True once the client has pressed Done Selecting Favorites on this list. */
   initialDoneSelecting?: boolean
   /** The client's previously-submitted availability (for reload / Edit), if any. */
@@ -333,6 +354,18 @@ export default function RecommendationList({
                   media
                 )
               })()}
+              {/* MY TOP PICK — upper LEFT, so it never meets the heart (upper right) or the
+                  special (lower left). Absolutely positioned over the image, so it adds no
+                  height to the card. Rendered for exactly one property, and only when the
+                  agent has chosen one: a null index renders nothing at all. */}
+              {SHOW_AGENT_TOP_PICK_BADGE && agentTopPickIndex !== null && p.index === agentTopPickIndex && (
+                <div className="lbr-toppick">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                    <path d="M12 2.8l2.83 5.73 6.32.92-4.57 4.46 1.08 6.29L12 17.23l-5.66 2.97 1.08-6.29L2.85 9.45l6.32-.92z" />
+                  </svg>
+                  My Top Pick for You
+                </div>
+              )}
               <button
                 type="button"
                 className={`lbr-heart${popIndex === p.index ? " is-popping" : ""}`}
