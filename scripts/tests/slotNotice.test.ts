@@ -1,3 +1,5 @@
+import { failuresToNotify, reasonSentence, SLOT_NOTICE_WINDOW_MS } from "@/lib/social/slotNotice"
+import { readFileSync as _rfs } from "node:fs"
 /**
  * A SLOT THAT PASSES WITHOUT PUBLISHING IS REPORTED — ONCE, AND NEVER AS A PUBLISH.
  *
@@ -87,7 +89,9 @@ for (const name of ["social-instagram-publish", "social-tiktok-publish", "social
   ok(src.includes('noteSkip(row, "no_render")'), `${label}: reports a post with no render`)
   ok(src.includes('noteSkip(row, "held_for_review")'), `${label}: reports a held post`)
   ok(src.includes("await notifySkippedSlots(silentSkips)"), `${label}: sends once, after the loop`)
-  ok(src.includes("...result, slotNotice }"), `${label}: the run result carries what it sent`)
+  // BOTH notices now. The failure sweep was added beside the pre-flight one and reports through
+  // the same sender, so the run result carries both or the pair is unobservable.
+  ok(src.includes("...result, slotNotice, failureNotice }"), `${label}: the run result carries what it sent`)
   // THE RECIPIENT. An unselected column reads undefined, so without this the notice would have
   // been built, found no owner, and sent nothing — silently.
   const due = src.slice(0, src.indexOf("noteSkip(row,"))
@@ -95,15 +99,76 @@ for (const name of ["social-instagram-publish", "social-tiktok-publish", "social
   // Between the notice and the response there must be nothing else — no write, no second pass.
   // (Helpers defined further down the file are not part of the run; the slice ends at the return.)
   const noticeIdx = src.indexOf("const slotNotice = await notifySkippedSlots")
-  const tail = src.slice(noticeIdx, src.indexOf("...result, slotNotice }", noticeIdx))
-  ok(!/\.update\(|\.insert\(|await (?!notifySkippedSlots)/.test(tail), `${label}: the notice is the run's last act`, tail.replace(/\n/g, " ").slice(0, 90))
+  const tail = src.slice(noticeIdx, src.indexOf("...result, slotNotice, failureNotice }", noticeIdx))
+  // The two notices, then the return. Nothing may publish, claim or write after them — the only
+  // awaits permitted in the tail are the notifiers themselves.
+  ok(!/\.update\(|\.insert\(|await (?!notifySkippedSlots|notifyRecentFailures)/.test(tail), `${label}: the notices are the run's last acts`, tail.replace(/\n/g, " ").slice(0, 90))
 }
 
 console.log("\n── the notifier cannot publish ──")
 const notifier = readFileSync("lib/social/slotNoticeSend.ts", "utf8")
 ok(!/\.update\(|\.insert\(|\.delete\(|\.upsert\(/.test(notifier), "it never writes to the database")
-ok(!/approved_at|status: ?"/.test(notifier), "it never touches approval or status")
+// IT READS APPROVAL AND STATUS NOW, because the unapproved sweep has to — the due query hides
+// those rows from the worker entirely. What must stay true is that it never WRITES: the guard is
+// write-freedom, which is the property that was always meant, not the absence of two words.
+ok(!/\.update\(|\.insert\(|\.delete\(|\.upsert\(/.test(notifier), "it never writes to a post")
+ok(!/approved_at: |status: "/.test(notifier), "…and never assigns approval or status")
 ok(notifier.includes('.select("id, post_name")'), "it reads only the names it needs")
 
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail === 0 ? 0 : 1)
+
+// ── FAILURE NOTICES ─────────────────────────────────────────────────────────────────────────
+// A post attempted and then parked is a different event from one refused before the claim, and
+// needs its own anchor: the refusal happens at the slot, the failure happens whenever the
+// provider answers. Lisette's Crestview TikTok on 2026-11-29 was approved, rendered, claimed,
+// accepted by Buffer and rejected by TikTok four minutes later — outside any slot-anchored window.
+{
+  const NOW = Date.parse("2026-11-29T13:35:00.000Z")
+  const f = (over: Record<string, unknown> = {}) => ({
+    id: "p1", ownerUserId: "o1", accountLabel: "Lisette — TikTok (via Buffer)", platform: "tiktok",
+    destination: "tiktok_video", propertyName: "Crestview Commons", scheduledAt: "2026-11-29T13:30:00.000Z",
+    failedAt: "2026-11-29T13:34:00.000Z", reason: "provider_rejected" as const,
+    detail: "TikTok flagged this post as potential spam", paused: false, ...over,
+  })
+  console.log("\nFAILURE NOTICES:")
+  ok("a failure inside the window is reported", failuresToNotify([f()], NOW).length === 1)
+  ok("…and the SAME failure is not reported by the next run",
+    failuresToNotify([f()], NOW + SLOT_NOTICE_WINDOW_MS).length === 0)
+  ok("a paused destination is never reported", failuresToNotify([f({ paused: true })], NOW).length === 0)
+  ok("…which is what keeps the deliberately-paused Dallas TikTok silent",
+    failuresToNotify([f({ paused: true, accountLabel: "Jay | Dallas Apt Locator" })], NOW).length === 0)
+  ok("a failure with no timestamp is not reported", failuresToNotify([f({ failedAt: null })], NOW).length === 0)
+  ok("an unparseable timestamp is not reported", failuresToNotify([f({ failedAt: "not-a-date" })], NOW).length === 0)
+  ok("a failure in the future is not reported", failuresToNotify([f({ failedAt: "2026-11-29T14:00:00.000Z" })], NOW).length === 0)
+  ok("it is anchored on failedAt, NOT the slot — a slot-anchored rule would have missed this one",
+    failuresToNotify([f({ scheduledAt: "2026-11-29T10:00:00.000Z" })], NOW).length === 1)
+
+  console.log("\nEVERY REASON READS AS A SENTENCE:")
+  for (const r of ["not_approved","no_render","held_for_review","provider_rejected","buffer_failed","render_failed","destination_lost","missed_window"] as const) {
+    const t = reasonSentence(r)
+    ok(`${r} → "${t}"`, typeof t === "string" && t.length > 3 && !t.includes("_"))
+  }
+}
+
+// ── THE GAP THIS RELEASE CLOSES ─────────────────────────────────────────────────────────────
+{
+  const send = _rfs("lib/social/slotNoticeSend.ts", "utf8")
+  const worker = _rfs("app/api/cron/social-instagram-publish/route.ts", "utf8")
+  console.log("\nTHE UNAPPROVED SLOT, WHICH THE PRE-FLIGHT NOTICE COULD NOT SEE:")
+  ok("the worker's due query still excludes unapproved posts", /\.not\("approved_at", "is", null\)/.test(worker))
+  ok("…so noteSkip(not_approved) in the loop is unreachable, as its own comment says",
+    /reaching this with a null is not expected/.test(worker))
+  ok("the sweep therefore queries them separately", /\.eq\("status", "scheduled"\)[\s\S]{0,400}approved_at/.test(send))
+  ok("…and reports them as missed_window", /reason: "missed_window"/.test(send))
+  ok("each worker reports only the destinations it owns, so three runs do not treble the mail",
+    /scope === "buffer" \? viaBuffer/.test(send))
+  ok("paused destinations are dropped before sending", /failuresToNotify/.test(send))
+  ok("the link to the post is included", /admin\/social-autopilot\/posts\/\$\{r\.id\}/.test(send))
+  ok("the provider's own words are carried verbatim", /detail: \(r\.error_message as string \| null\)/.test(send))
+  ok("it reuses the existing sender and template, not a second system",
+    /sendNotification/.test(send) && /socialSlotNotPublishedEmail/.test(send))
+  for (const f of ["social-buffer-publish","social-instagram-publish","social-tiktok-publish"]) {
+    ok(`${f} calls it`, /notifyRecentFailures\("/.test(_rfs(`app/api/cron/${f}/route.ts`, "utf8")))
+  }
+}

@@ -656,7 +656,21 @@ function formatDate(value?: string | Date | null): string | null {
  */
 export function socialSlotNotPublishedEmail(params: {
   name?: string | null
-  posts: { postName: string | null; destination: string | null; scheduledAt: string | null; reason: string }[]
+  posts: {
+    postName: string | null
+    destination: string | null
+    scheduledAt: string | null
+    reason: string
+    /** All five below are optional so the pre-flight notice, which has none of them, is unchanged. */
+    accountLabel?: string | null
+    propertyName?: string | null
+    /** The provider's own message, verbatim. Usually the entire diagnosis. */
+    detail?: string | null
+    /** Direct link to the post in the editor. */
+    url?: string | null
+  }[]
+  /** A failure notice reads differently from a slot that merely waited; same table, same sender. */
+  kind?: "waited" | "failed"
 }): BuiltEmail {
   const n = params.posts.length
   const plural = n === 1 ? "video" : "videos"
@@ -680,17 +694,33 @@ export function socialSlotNotPublishedEmail(params: {
           .split("_")
           .map((w) => (w === "tiktok" ? "TikTok" : w.charAt(0).toUpperCase() + w.slice(1)))
           .join(" ")
+  const failed = params.kind === "failed"
   const rows = params.posts
     .map((p) =>
       infoTable([
         { label: "Video", value: p.postName ?? "Untitled" },
+        // Only rendered when supplied, so the pre-flight notice keeps its original four rows.
+        ...(p.propertyName ? [{ label: "Property", value: p.propertyName }] : []),
+        ...(p.accountLabel ? [{ label: "Account", value: p.accountLabel }] : []),
         { label: "Was due", value: slotText(p.scheduledAt) },
         { label: "Destination", value: destText(p.destination) },
-        { label: "Why it waited", value: p.reason },
+        { label: failed ? "What went wrong" : "Why it waited", value: p.reason },
+        ...(p.detail ? [{ label: "The platform said", value: p.detail }] : []),
+        ...(p.url ? [{ label: "Open it", value: `<a href="${p.url}">${p.url}</a>` }] : []),
       ]),
     )
     .join('<div style="height:10px"></div>')
-  const contentHtml = `
+  const contentHtml = failed
+    ? `
+    ${paragraph(`${greeting(params.name)} ${n === 1 ? "a" : n} scheduled ${plural} failed to publish. ${
+        n === 1 ? "It kept its slot and nothing was posted" : "They kept their slots and nothing was posted"
+      } — but unlike a slot that simply waited, ${
+        n === 1 ? "this one was attempted and refused" : "these were attempted and refused"
+      }, so ${n === 1 ? "it needs" : "they need"} a look before ${n === 1 ? "it" : "they"} can go out.`)}
+    ${rows}
+    ${paragraph("No earlier version of the video was published in its place.")}
+  `
+    : `
     ${paragraph(`${greeting(params.name)} ${n === 1 ? "a" : n} scheduled ${plural} ${n === 1 ? "did" : "did"} not publish at ${
       n === 1 ? "its" : "their"
     } time just now. Nothing was posted, and nothing was lost — ${
@@ -701,10 +731,16 @@ export function socialSlotNotPublishedEmail(params: {
   `
   return {
     category: "transactional",
-    subject: n === 1 ? "A scheduled video did not publish" : `${n} scheduled videos did not publish`,
+    subject: failed
+      ? (n === 1 ? "A scheduled video was refused" : `${n} scheduled videos were refused`)
+      : (n === 1 ? "A scheduled video did not publish" : `${n} scheduled videos did not publish`),
     html: renderEmail({
-      preheader: `Nothing was posted — ${n === 1 ? "the video keeps its slot" : "the videos keep their slots"}.`,
-      heading: n === 1 ? "A slot passed without publishing" : "Slots passed without publishing",
+      preheader: failed
+        ? `${n === 1 ? "The video was attempted and refused" : "The videos were attempted and refused"} — nothing was posted.`
+        : `Nothing was posted — ${n === 1 ? "the video keeps its slot" : "the videos keep their slots"}.`,
+      heading: failed
+        ? (n === 1 ? "A scheduled video was refused" : "Scheduled videos were refused")
+        : (n === 1 ? "A slot passed without publishing" : "Slots passed without publishing"),
       contentHtml,
       cta: { label: "Open the Video Library", url: absoluteUrl("/admin/social-autopilot") },
     }),

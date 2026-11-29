@@ -29,7 +29,30 @@
 /** The cron interval the publish workers run on. See the note above. */
 export const SLOT_NOTICE_WINDOW_MS = 5 * 60_000
 
+/** A slot the worker REFUSED before claiming — the original three. */
 export type SlotSkipReason = "not_approved" | "no_render" | "held_for_review"
+
+/**
+ * A post that FAILED after the worker claimed it, or that could never be claimed at all.
+ *
+ * These are a different kind of event from the three above and need their own rule. A refusal is
+ * decided by us before anything leaves the building, so it can be anchored to the slot. A failure
+ * is decided downstream — by Buffer, by TikTok, by Meta, by the renderer — and arrives whenever it
+ * arrives, so it is anchored to the moment the post was parked instead.
+ *
+ * Lisette's Crestview TikTok on 2026-11-29 is the case that earned this: approved, rendered,
+ * claimed, handed to Buffer, accepted with an update id, and rejected by TikTok four minutes
+ * later. Every pre-flight gate passed, so the slot rule had nothing to say, and the failure was
+ * silent for two days across three posts.
+ */
+export type PostFailureReason =
+  | "provider_rejected"   // TikTok or Instagram refused it — their words are carried verbatim
+  | "buffer_failed"       // Buffer itself could not take or send it
+  | "render_failed"       // the render never produced a usable file
+  | "destination_lost"    // the account is disconnected, or its credential expired
+  | "missed_window"       // the slot passed and nothing claimed it at all
+
+export type NoticeReason = SlotSkipReason | PostFailureReason
 
 export type SkippedSlot = {
   id: string
@@ -37,6 +60,50 @@ export type SkippedSlot = {
   destination: string | null
   scheduledAt: string | null
   reason: SlotSkipReason
+}
+
+/**
+ * One failed post, with everything the operator needs to act without opening three tabs: whose
+ * account, which surface, which property, when it was meant to go out, exactly what went wrong in
+ * the provider's own words, and the link to the post.
+ */
+export type PostFailure = {
+  id: string
+  ownerUserId: string | null
+  accountLabel: string | null
+  platform: string | null
+  destination: string | null
+  propertyName: string | null
+  scheduledAt: string | null
+  /** When the post was parked. The anchor for reporting, in place of the slot. */
+  failedAt: string | null
+  reason: PostFailureReason
+  /** The provider's own message, carried verbatim. This is usually the whole diagnosis. */
+  detail: string | null
+  /** True when the destination is deliberately paused — never reported. */
+  paused: boolean
+}
+
+/**
+ * Which failures belong in a notice THIS run?
+ *
+ * THE SAME STATELESS RULE as slotsToNotify, for the same reason (no column to mark "reported"),
+ * but anchored to `failedAt`: a post parked at 07:30:32 is reported by the run that spans it and
+ * by no later run. That is what stops a duplicate for every failure every five minutes.
+ *
+ * A PAUSED DESTINATION IS NEVER REPORTED. Pausing is the operator saying "not this account"; a
+ * mail about a post that did not publish on an account they switched off is noise they would
+ * learn to ignore, and the Dallas-only TikTok would generate one on every slot.
+ */
+export function failuresToNotify(rows: PostFailure[], nowMs: number = Date.now()): PostFailure[] {
+  return rows.filter((r) => {
+    if (r.paused) return false
+    if (!r.failedAt) return false
+    const t = new Date(r.failedAt).getTime()
+    if (Number.isNaN(t)) return false
+    const age = nowMs - t
+    return age >= 0 && age < SLOT_NOTICE_WINDOW_MS
+  })
 }
 
 /**
@@ -57,7 +124,7 @@ export function slotsToNotify(rows: SkippedSlot[], nowMs: number = Date.now()): 
 }
 
 /** One line of the email, in the operator's own words rather than a column name. */
-export function reasonSentence(reason: SlotSkipReason): string {
+export function reasonSentence(reason: NoticeReason): string {
   switch (reason) {
     case "not_approved":
       return "not approved yet"
@@ -65,5 +132,17 @@ export function reasonSentence(reason: SlotSkipReason): string {
       return "no finished render — it needs rendering again"
     case "held_for_review":
       return "held for review because its price or special changed"
+    // The provider's own message is carried separately and says more than any wording here could,
+    // so these stay short and let the detail line do the work.
+    case "provider_rejected":
+      return "the platform refused it"
+    case "buffer_failed":
+      return "Buffer could not send it"
+    case "render_failed":
+      return "the render failed"
+    case "destination_lost":
+      return "the account is disconnected or its access expired"
+    case "missed_window":
+      return "its time passed and nothing picked it up"
   }
 }

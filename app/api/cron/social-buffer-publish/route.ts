@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic"
 import { NextResponse, type NextRequest } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import { shouldHoldForReview, publishHoldEnabled, publishHoldDecision } from "@/lib/social/publishHold"
-import { notifySkippedSlots } from "@/lib/social/slotNoticeSend"
+import { notifySkippedSlots, notifyRecentFailures } from "@/lib/social/slotNoticeSend"
 import { type SkippedSlot } from "@/lib/social/slotNotice"
 import { isAgentOwnedPost } from "@/lib/social/agentIdentity"
 import { readAutoPosting, isEligibleAfterResume, isWithinLatenessWindow } from "@/lib/social/autoPosting"
@@ -841,8 +841,12 @@ async function run(req: NextRequest) {
   // The run is over and nothing below can publish anything — the last honest moment to say that a
   // slot went by. Never throws: a mail failure is logged by the notifier, not raised here.
   const slotNotice = await notifySkippedSlots(silentSkips)
+  // AND THE FAILURES THIS WORKER OWNS. A refusal before the claim is slotNotice above; a
+  // post attempted and then parked is this. Scoped to "buffer" so the three workers do not
+  // each report the same failure — see FailureScope in lib/social/slotNoticeSend.
+  const failureNotice = await notifyRecentFailures("buffer")
 
-  return NextResponse.json({ ok: true, enabled: true, ...result, slotNotice })
+  return NextResponse.json({ ok: true, enabled: true, ...result, slotNotice, failureNotice })
 }
 
 /** Buffer's own words where we have them, ours where we do not. Never a credential: BufferApiError

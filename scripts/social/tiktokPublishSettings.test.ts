@@ -214,7 +214,15 @@ console.log("\n=== 8. STILL GATED, STILL UNAPPLIED, STILL INSTAGRAM-SAFE ===")
   ok("all-three-or-none is enforced", /social_posts_tiktok_settings_complete_chk/.test(MIGRATION))
   ok("the worker is still disarmed by default", /SOCIAL_TIKTOK_AUTOPUBLISH_ENABLED/.test(read("lib/social/tiktokGate.ts")))
   ok("unaudited still forces SELF_ONLY", /const UNAUDITED = true/.test(WORKER))
-  ok("no cron entry was added", !readFileSync(join(process.cwd(), "vercel.json"), "utf8").includes("social-tiktok-publish"))
+  // THE CRON EXISTS NOW, and that is the point of the consolidated release: this guard was written
+  // on the CRM line, where the TikTok worker was deployed but deliberately unscheduled. The Social
+  // Beast line schedules it every five minutes, and the merge brought that with it. What still
+  // matters — and is what this assertion was really protecting — is that scheduling the worker did
+  // not arm it: the env gate is the thing that decides whether it publishes.
+  ok("the TikTok worker is scheduled in the consolidated release",
+    readFileSync(join(process.cwd(), "vercel.json"), "utf8").includes("social-tiktok-publish"))
+  ok("…and being scheduled did not arm it — the env gate still decides",
+    /SOCIAL_TIKTOK_AUTOPUBLISH_ENABLED/.test(read("lib/social/tiktokGate.ts")))
   // Instagram's own invalidation is untouched.
   ok("render invalidation still governs the Instagram path", /const changed = renderAffectingChanges\(stored, patch\)/.test(ROUTE))
   ok("…and still clears render_status", /if \(changed\.length > 0\) \{\s*\n\s*patch\.render_status = "none"/.test(ROUTE))

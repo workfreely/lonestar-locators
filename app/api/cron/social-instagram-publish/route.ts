@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic"
 
 import { shouldHoldForReview, publishHoldEnabled, publishHoldDecision } from "@/lib/social/publishHold"
 import { isAgentOwnedPost, effectiveAgent } from "@/lib/social/agentIdentity"
-import { notifySkippedSlots } from "@/lib/social/slotNoticeSend"
+import { notifySkippedSlots, notifyRecentFailures } from "@/lib/social/slotNoticeSend"
 import { type SkippedSlot } from "@/lib/social/slotNotice"
 import { NextResponse, type NextRequest } from "next/server"
 import { supabaseAdmin } from "@/lib/supabase/admin"
@@ -577,8 +577,12 @@ async function run(req: NextRequest) {
   // The run is over and nothing below can publish anything — the last honest moment to say that a
   // slot went by. Never throws: a mail failure is logged by the notifier, not raised here.
   const slotNotice = await notifySkippedSlots(silentSkips)
+  // AND THE FAILURES THIS WORKER OWNS. A refusal before the claim is slotNotice above; a
+  // post attempted and then parked is this. Scoped to "instagram" so the three workers do not
+  // each report the same failure — see FailureScope in lib/social/slotNoticeSend.
+  const failureNotice = await notifyRecentFailures("instagram")
 
-  return NextResponse.json({ ok: true, ...result, slotNotice })
+  return NextResponse.json({ ok: true, ...result, slotNotice, failureNotice })
 }
 
 /**
