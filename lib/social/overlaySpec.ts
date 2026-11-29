@@ -4,7 +4,8 @@
 // text clear of the Reel UI (top actions, bottom caption/controls).
 
 import { COMPOUND_TYPE_QUALIFIERS } from "@/lib/social/propertyTypes"
-import { safeAreaFor, sideMarginPx, textAvailPx, DEFAULT_PLATFORM } from "@/lib/social/platformSafeArea"
+import { trackedLineWidthPx } from "./overlayGlyphMetrics"
+import { safeAreaFor, sideMarginPx, textAvailPx, DEFAULT_PLATFORM, PLATFORM_SAFE_AREAS } from "@/lib/social/platformSafeArea"
 
 export const OVERLAY_CANVAS = { w: 1080, h: 1920 } as const
 
@@ -179,6 +180,109 @@ export type OverlayTextStyle = {
   trackingEm: number; edgeAlpha: number; edgeEm: number
   shadowAlpha: number; shadowDxEm: number; shadowDyEm: number; shadowBlurEm: number
 }
+
+// ── THE OVERLAY LAYER — approved 24 Nov 2026 ────────────────────────────────────────────────
+//
+// The text is no longer burned onto the frame by drawtext. It is rasterised into its own RGBA
+// layer at 4x, resolved down with lanczos, given a real gaussian shadow on its ALPHA, flattened
+// once, and composited. Three things forced it:
+//
+//   1. drawtext has NO blur parameter. shadowBlurEm has only ever existed in the CSS preview, so
+//      the editor has always shown a softer, better-separated lockup than the export.
+//   2. edgeEm/shadowDyEm are EM-RELATIVE and were tuned on type at 66px/52px, where they round to
+//      2px. Every template in the registry today lays out at 36-47px, where they round to ONE
+//      pixel — measured across all of them. The approved 2px halo has never actually shipped.
+//      A 1px ring at 22% alpha darkens its surroundings by a measured 9%, which is the washout.
+//   3. a thicker BLACK ring was rejected on sight: it reads as a drawn outline and takes the
+//      luxury out of the mark.
+//
+// SO THE VALUES BELOW ARE ABSOLUTE PIXELS, not ems, and that is the fix for the class of bug as
+// well as the instance. 36px and 47px type get the same treatment, because the eye reads an
+// absolute edge, and because an em value that rounds differently per template is exactly how the
+// approved look stopped being the shipped look.
+//
+// THE LETTERS ARE UNTOUCHED: pure white, full opacity, same family, same size, same position,
+// same spacing, same wrap, same centring. drawtext's text_w excludes the border, so the stroke
+// cannot move a glyph. Nothing here changes a layout.
+// ── ADAPTIVE LETTER SPACING ─────────────────────────────────────────────────────────────────
+// APPROVED TREATMENT: +3px preferred, +2.5px fallback, +2px minimum.
+//
+// Why a ladder and not one number. A 1.25px stroke grows every glyph 1.25px on EVERY side, so it
+// closes 2.5px of each inter-letter gap — measured on the rendered ink, the deployed 0.75px
+// treatment fuses 34 of 41 adjacent pairs in a test lockup, 27 of them because of the stroke.
+// +3px is the first value at which no pair touches for a stroke reason. But tracking is added at
+// draw time and the fitter cannot see it, so on the longest lines +3px pushes past the platform
+// box. Rather than shrink the text (explicitly out of bounds) or wrap it (likewise), the renderer
+// steps DOWN the ladder and takes the widest rung that fits.
+//
+// ONE VALUE FOR THE WHOLE LOCKUP, not per line: a headline at +3px above a price line at +2px is
+// visibly inconsistent, and the lockup is one piece of typography. So the choice is made across
+// every line of every item in the render, and the widest rung that clears them all wins.
+// EXTENDED 25 Nov 2026, by the owner, to reach 0. The three-rung ladder bottomed out at +2px on
+// the preserved pricing hook — "Would you live here for $2,700/month?" is 36 characters that may
+// not be shortened, re-sized or wrapped, so on TikTok's 764px box every rung was still over and
+// the renderer had nothing left to try. The finer steps give it somewhere to go: that line now
+// takes +1.5px on a Reel and 0px on TikTok, and both land inside the margins.
+//
+// 0 IS A REAL RUNG, not a sentinel. At 0 the tracking gives nothing back against the 1.25px
+// stroke, so those letters sit as close as they did before any of this work — which is the honest
+// price of keeping the exact wording, the font size and the safe margin all at once, and it is
+// paid only on the lines that need it rather than across the library.
+export const OVERLAY_TRACKING_LADDER_PX = [3, 2.5, 2, 1.5, 1, 0.5, 0] as const
+export const OVERLAY_TRACKING_PREFERRED_PX = OVERLAY_TRACKING_LADDER_PX[0]
+export const OVERLAY_TRACKING_MIN_PX = OVERLAY_TRACKING_LADDER_PX[OVERLAY_TRACKING_LADDER_PX.length - 1]
+
+/**
+ * The widest rung of the ladder at which every supplied line fits `availPx`.
+ *
+ * Returns `{ px, fits:false }` at the MINIMUM rung when nothing fits — the renderer still draws,
+ * at the narrowest approved spacing, and the line is reported as an exception. It is deliberately
+ * not allowed to invent a value below the minimum, and it never touches the font size: both would
+ * be the renderer quietly overruling an approved setting.
+ */
+export function chooseTrackingPx(
+  lines: readonly { text: string; fontPx: number }[],
+  availPx: number,
+): { px: number; fits: boolean } {
+  for (const px of OVERLAY_TRACKING_LADDER_PX) {
+    if (lines.every((l) => trackedLineWidthPx(l.text, l.fontPx, px) <= availPx)) return { px, fits: true }
+  }
+  return { px: OVERLAY_TRACKING_MIN_PX, fits: false }
+}
+
+export const OVERLAY_LAYER = {
+  /** Rasterise at this multiple and resolve down. 4x samples each glyph 16x more densely before
+   *  it is resolved to a pixel: measured as 11,630 antialiased edge pixels against 6,107, for the
+   *  same total ink. Smoother edges, which also survive h264 better; NOT more ink. */
+  supersample: 4,
+  /** White, applied at the supersampled size so this is three quarters of a FINAL pixel. Libre
+   *  Baskerville is a high-contrast serif: heavy stems, hairline horizontals, and at 38px those
+   *  hairlines land under a pixel. A uniform stroke adds the same absolute width everywhere, so
+   *  proportionally it does most for the hairlines — measured +27.9% ink, and glyph pixels at
+   *  full white going from 7,904 to 10,251. This is where perceived brightness comes from.
+   *
+   *  APPROVED 25 Nov 2026: 0.75 -> 1.25. It costs separation as well as buying weight — the stroke
+   *  grows each glyph by this much on EVERY side, so it closes 2x this much of every inter-letter
+   *  gap, which is why it ships together with the tracking ladder above and not on its own. */
+  strokePx: 1.25,
+  /** The drop shadow: a gaussian on the layer's alpha, offset down. Not an outline — there is no
+   *  hard edge anywhere in it. */
+  dropSigmaPx: 2.2,
+  /** APPROVED 25 Nov 2026: 0.85 -> 0.55. The heavier stroke carries the contrast that the shadow
+   *  used to have to supply, so the shadow can step back; at 0.85 against a 1.25px stroke the
+   *  lockup reads as outlined rather than lit. */
+  dropAlpha: 0.55,
+  dropOffsetPx: 2,
+  /** A wider, centred, much fainter pass. This is what makes the lockup read as sitting above the
+   *  footage rather than printed on it, and it is what separates white text from a bright wall. */
+  liftSigmaPx: 7,
+  liftAlpha: 0.28,
+} as const
+
+/** CSS text-shadow's third value is a BLUR RADIUS, which is roughly twice the gaussian sigma it
+ *  corresponds to. The preview and the render are driven from the same numbers through this, so
+ *  they cannot drift the way shadowBlurEm did. */
+export const cssBlurRadiusForSigma = (sigmaPx: number) => Math.round(sigmaPx * 2 * 10) / 10
 
 export const OVERLAY_TEXT_OVERRIDES: Record<string, Partial<OverlayTextStyle>> = {}
 
@@ -705,6 +809,12 @@ export function templateFamily(template: string): LayoutFamily {
     // "Only $800/month per roomie" pair gets the identical centred placement, sizing, side
     // margins and 17px gap every other hook+detail template has.
     || template === "roomie"
+    // T34 MILITARY SPECIAL joins on exactly the same terms: membership IS the layout, so its
+    // "MILITARY SPECIAL" / "$0 Deposit - …" pair inherits the identical centred placement,
+    // fit-to-width hook sizing, side margins and 17px gap without copying a single value — and
+    // without touching any existing template to get them. Note the default below is `hero`, so a
+    // template omitted here renders top-anchored in hero typography and says nothing about it.
+    || template === "military_special"
     || template === "your_sign" || template === "property_tour") return "center_hook_detail"
   return "hero" // market_type, market_type_centered (vertically centered in the hero branch), special_feature, unknown → hero
 }
@@ -737,7 +847,15 @@ export type OverlayBlock = { lines: string[]; fontPx: number; topPx: number; upp
 // already given. The alternative was a new prop on four call sites (the editor, the lightbox,
 // Bulk Review and the Autopilot cards), each of which could be forgotten independently — and a
 // forgotten one would silently preview the wrong treatment.
-export type OverlayLayout = { family: LayoutFamily; headline: OverlayBlock; detail: OverlayBlock | null; template: string }
+export type OverlayLayout = {
+  family: LayoutFamily; headline: OverlayBlock; detail: OverlayBlock | null; template: string
+  /** The platform this layout was RESOLVED for — normalised, not echoed. Carried so the CSS
+   *  preview can resolve the SAME adaptive tracking the renderer will choose, since the tracking
+   *  depends on the platform's text box and a preview that guessed would be a bait-and-switch.
+   *  Normalised because an unknown platform already falls back to the default for every piece of
+   *  geometry, so two layouts that are identical in every pixel must not differ in this field. */
+  platform: string
+}
 
 /** Resolve the on-canvas (1080×1920) layout for a template + its already-computed headline/detail
  *  text. Shared by the CSS preview and the FFmpeg render so the two match. */
@@ -919,6 +1037,7 @@ export function computeOverlayLayout(
    *  caller — preview, renderer, tests — keeps the layout it has today without being touched. */
   hasPresenter: boolean = false,
 ): OverlayLayout {
+  const resolvedPlatform = PLATFORM_SAFE_AREAS[(platform ?? "").toLowerCase()] ? platform.toLowerCase() : DEFAULT_PLATFORM
   const family = templateFamily(template)
   const H = OVERLAY_CANVAS.h
   const detail = (detailText ?? "").trim()
@@ -1005,7 +1124,7 @@ export function computeOverlayLayout(
       // would not — but that already overflowed in Bodoni (1733px), so the hazard predates this.
       detailBlock = { lines: detailLines, fontPx: detailPx, topPx: headTop + headBlockH + gap, uppercase: false, sideMarginPx: margins.detail, lineSpacing: OVERLAY_SPEC.sub.lineSpacing, face: "head" }
     }
-    return { family, headline, detail: detailBlock, template }
+    return { family, headline, detail: detailBlock, template, platform: resolvedPlatform }
   }
 
   // ── HARD LINE BREAKS ────────────────────────────────────────────────────────────────────────
@@ -1099,7 +1218,7 @@ export function computeOverlayLayout(
   const detailBlock: OverlayBlock | null = hasDetail
     ? { lines: detailLines, fontPx: detailPx, topPx: groupTop + headBlockH + gap, uppercase: false, sideMarginPx: sideMarginPx(platform), lineSpacing: OVERLAY_SPEC.sub.lineSpacing, face: "head" }
     : null
-  return { family, headline, detail: detailBlock, template }
+  return { family, headline, detail: detailBlock, template, platform: resolvedPlatform }
 }
 
 // REMOVED: overlayPreviewStyle(). It was the pre-template editing-preview helper, and by the end only

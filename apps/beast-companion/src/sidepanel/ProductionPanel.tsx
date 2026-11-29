@@ -1506,8 +1506,11 @@ export function ProductionPanel() {
   const onGetInvoiceDetails = () => {
     const lead = active?.lead;
     if (!lead || lead.id === undefined || lead.id === null) return;
+    // By the canonical label, so the Closed stage's automatic "Invoice Details" and
+    // the workflow row's "Get Invoice Details" both resolve to the SAME real row —
+    // the button and the lookup now agree on what the step is called.
     const inv = (active?.nextActions ?? []).find(
-      (a) => !a.completed && (a.title ?? "").trim().toLowerCase() === "get invoice details"
+      (a) => !a.completed && formatWorkflowActionLabel(a.title ?? "") === "Get Invoice Details"
     );
     focusExistingCrmTab();
     const store = (globalThis as unknown as { chrome?: any }).chrome?.storage?.local;

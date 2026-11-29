@@ -42,6 +42,7 @@ export {
   passwordResetEmail,
   emailVerificationEmail,
   deletionCodeEmail,
+  socialSlotNotPublishedEmail,
 } from "./templates"
 export type { BuiltEmail, NewLeadEmailParams, LeadConfirmationEmailParams, LeadAssignedEmailParams } from "./templates"
 

@@ -66,6 +66,15 @@ const touched = (paths: string) =>
   execSync(`git diff --name-only ${BASELINE} -- ${paths} ':!next-env.d.ts'`, { encoding: "utf8" }).trim()
 const added = () =>
   execSync(`git diff --name-only --diff-filter=A ${BASELINE} -- . ':!next-env.d.ts'`, { encoding: "utf8" }).trim()
+// ── THE TWO ENUMERATIONS BELOW ARE ABOUT A SHIPPED RELEASE, SO THEY NAME ITS TIP ────────────
+// They answer "what did the Quick Match release change", a closed question now that it is live
+// as dpl_dX9b7VPac4ax55zdLCX4DwEY9vZK. Measuring BASELINE..HEAD instead made them fail on any
+// later branch that merely CONTAINS the release — a forward merge of production into the next
+// release trips them while nothing about Quick Match has moved. Every other assertion in this
+// file still reads the working tree, so drift in the chip, the engine or the SQL is still caught.
+const RELEASE_TIP = "da6405e"
+const inRelease = (flags: string) =>
+  execSync(`git diff --name-only ${flags} ${BASELINE} ${RELEASE_TIP} -- . ':!next-env.d.ts'`, { encoding: "utf8" }).trim()
 /** Source with comments and whitespace removed — "did the CODE change", not "did a line change". */
 const code = (s: string) =>
   s.replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n").replace(/\s+/g, " ").trim()
@@ -76,7 +85,7 @@ const codeChanged = (paths: string) =>
 ok("Favorites — where the Top Pick badge lives — is not changed at all",
   touched("components/crm/LeadFavorites.tsx") === "", touched("components/crm/LeadFavorites.tsx"))
 ok("the release modifies only these files",
-  touched(".") === [
+  inRelease("") === [
     "components/crm/BestMatches.tsx",
     "components/crm/DashboardClient.tsx",
     "components/crm/QuickMatchBadge.tsx",
@@ -98,11 +107,11 @@ ok("the release modifies only these files",
     "supabase/prepared/20261115000001_revoke_anon_catalog_rpc.sql",
     "supabase/prepared/ROLLBACK_20261115000000_washer_dryer_by_ids.sql",
     "supabase/prepared/ROLLBACK_20261115000001_revoke_anon_catalog_rpc.sql",
-  ].join("\n"), touched("."))
+  ].join("\n"), inRelease(""))
 // Written while the work was uncommitted, so it counted untracked files. The release is
 // committed now, so the same question — what does this release ADD — is asked of the diff.
 ok("…and adds only the tests, the four SQL files and the deployment record",
-  added() === [
+  inRelease("--diff-filter=A") === [
     "docs/reports/README.md",
     "docs/reports/quick-match-2026-11-04/quick-match-chips.png",
     "docs/reports/quick-match-2026-11-05/DEPLOYED.md",
@@ -115,7 +124,7 @@ ok("…and adds only the tests, the four SQL files and the deployment record",
     "supabase/prepared/20261115000001_revoke_anon_catalog_rpc.sql",
     "supabase/prepared/ROLLBACK_20261115000000_washer_dryer_by_ids.sql",
     "supabase/prepared/ROLLBACK_20261115000001_revoke_anon_catalog_rpc.sql",
-  ].join("\n"), added())
+  ].join("\n"), inRelease("--diff-filter=A"))
 
 // ── 4. THE CHIP'S OWN APPEARANCE DID NOT CHANGE ────────────────────────────────────────────
 // The exact strings from the approved design, read out of the component rather than described.
@@ -149,14 +158,32 @@ ok("the detail renders only for an open row", /\{screening && openScreening\.has
 ok("the chip is still rendered by exactly one surface",
   (card.match(/<QuickMatchChip/g) ?? []).length === 1)
 ok("a row with no screening record renders no chip at all", /\{screening && \(\s*<QuickMatchChip/.test(card))
-// Eligibility, screening, ranking and property selection all live under lib/quickMatch. One file
-// there DID change — lib/quickMatch/geography.ts — but only inside a JSDoc block, where a named
-// client became a description of them. So the assertion is on the CODE, which is what could alter
-// a recommendation, and the comment edit is allowed through without blinding the guard.
-ok("the engine, its API route and its persistence carry no code change",
-  codeChanged("lib/quickMatch app/api").length === 0, codeChanged("lib/quickMatch app/api").join(" "))
-ok("…and the only file touched there at all is the comment cleanup",
-  touched("lib/quickMatch app/api") === "lib/quickMatch/geography.ts", touched("lib/quickMatch app/api"))
+// ── WHAT THIS GUARD PROTECTS, AND WHAT IT DELIBERATELY ALLOWS ──────────────────────────────
+// Eligibility, screening, ranking, geography and property selection decide WHICH properties a
+// client is shown. Nothing in any approved release since this baseline may change them, and the
+// assertion is on the CODE rather than the lines, so a comment edit — geography.ts, where a named
+// client became a description of them — passes without blinding the guard.
+//
+// Persistence and the two API routes are a different question. The highlights release writes
+// "Why I chose this for you" for the pairs a draft creates, which is persist.ts, the Quick Match
+// route and the commute route, by approval. So they are enumerated here instead of forbidden:
+// the guard still fails the moment a file outside the list changes.
+const ENGINE = [
+  "lib/quickMatch/eligibility.ts", "lib/quickMatch/ranking.ts", "lib/quickMatch/geography.ts",
+  "lib/quickMatch/screening.ts", "lib/quickMatch/collection.ts", "lib/quickMatch/buckets.ts",
+  "lib/quickMatch/criminal.ts", "lib/quickMatch/needs.ts", "lib/quickMatch/types.ts",
+  "lib/quickMatch/index.ts",
+].join(" ")
+ok("the engine that chooses and ranks properties carries no code change",
+  codeChanged(ENGINE).length === 0, codeChanged(ENGINE).join(" "))
+ok("…and the only Quick Match files touched are its persistence and the two routes",
+  touched("lib/quickMatch app/api") === [
+    "app/api/admin/leads/commute/route.ts",
+    "app/api/admin/quick-match/[leadId]/route.ts",
+    "lib/quickMatch/geography.ts",
+    "lib/quickMatch/highlights.ts",
+    "lib/quickMatch/persist.ts",
+  ].join("\n"), touched("lib/quickMatch app/api"))
 // The release now carries SQL, which it did not when this guard was written: the washer/dryer RPC
 // and the anon-grant revoke, each with a rollback. Nothing else, and no 20261114* file reopened.
 ok("the only SQL is the four approved files",

@@ -2,6 +2,10 @@ import { NextResponse, type NextRequest } from "next/server"
 import { requirePlatformAdmin } from "@/lib/auth/requirePlatformAdmin"
 import { supabaseAdmin } from "@/lib/supabase/admin"
 import { buildSocialDisplayName } from "@/lib/social/displayName"
+import { loadAgentRoster, UNASSIGNED } from "@/lib/social/agentRoster"
+
+/** The same shape the content routes already use for a client-supplied id. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // PATCH /api/admin/social-autopilot/content/:id → edit internal metadata / display name.
 // DELETE → remove the source video (storage object + row). Platform-admin ONLY; RLS
@@ -39,7 +43,7 @@ const MAX_LEN: Partial<Record<(typeof EDITABLE)[number], number>> = { district: 
 export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const guard = await requirePlatformAdmin()
   if (!guard.ok) return guard.response
-  const { supabase } = guard
+  const { supabase, userId } = guard
 
   const { id } = await ctx.params
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 })
@@ -66,6 +70,82 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   }
   for (const k of EDITABLE) {
     if (k in body) patch[COLUMN[k]] = typeof body[k] === "string" && (body[k] as string).trim() ? (body[k] as string).trim().slice(0, MAX_LEN[k] ?? 5000) : null
+  }
+  // PERSONAL — checked means NOT available to agents. Handled explicitly rather than through
+  // EDITABLE, whose loop coerces every value with `typeof body[k] === "string"` and would
+  // therefore store a boolean as null — silently SHARING a video the operator just marked
+  // Personal. Only a real boolean is a decision.
+  if ("personal" in body && typeof body.personal === "boolean") {
+    patch.available_to_agents = !body.personal
+  }
+
+  // ── WHOSE PERSONAL VIDEO, AND WHOSE FIRST VIDEO ───────────────────────────────────────────
+  // Both columns arrive with a prepared migration, so both are written ONLY when the request
+  // actually names them. A call of today's shape — `{ personal: boolean }` and nothing else —
+  // touches neither, which is what keeps this route working before the migration and keeps the
+  // operator's existing checkbox behaving exactly as it does now.
+  //
+  // THE TARGET IS VALIDATED AGAINST THE ROSTER, not merely shaped like a uuid. An assignment is a
+  // restriction: a typo'd id would reserve a video for a person who does not exist, and nothing
+  // would ever publish it. Only someone who actually holds connected destinations may be named.
+  const wantsOwner = "personalAgentUserId" in body
+  const wantsDebut = "debutForAgentUserId" in body
+  if (wantsOwner || wantsDebut) {
+    const asTarget = (v: unknown): string | null | "invalid" => {
+      if (v === null) return null
+      if (typeof v !== "string" || !UUID_RE.test(v.trim())) return "invalid"
+      return v.trim()
+    }
+    const owner = wantsOwner ? asTarget(body.personalAgentUserId) : undefined
+    const debut = wantsDebut ? asTarget(body.debutForAgentUserId) : undefined
+    if (owner === "invalid" || debut === "invalid") {
+      return NextResponse.json({ error: "personalAgentUserId and debutForAgentUserId must be a uuid or null" }, { status: 400 })
+    }
+    const named = [owner, debut].filter((v): v is string => typeof v === "string")
+    if (named.length > 0) {
+      const roster = await loadAgentRoster(supabase, null)
+      // Same exclusion the picker applies, for the same reason: the operator says himself with
+      // "Only me", which is null. Accepting his own id here would store a second spelling of that
+      // and leave two rows meaning the same thing enforced by different code paths.
+      const assignable = new Set(
+        roster.filter((a) => a.id !== UNASSIGNED && a.id !== userId && a.connectionIds.length > 0).map((a) => a.id),
+      )
+      const unknown = named.filter((id) => !assignable.has(id))
+      if (unknown.length > 0) {
+        return NextResponse.json({ error: "that person has no connected destinations to assign a video to" }, { status: 400 })
+      }
+    }
+    // ASSIGNING SOMEBODY IMPLIES PERSONAL. A row that is both shared with agents and reserved for
+    // one person is a contradiction, and leaving the existing column alone would create exactly
+    // that. Written here rather than demanded of the client, so the two cannot disagree.
+    if (owner !== undefined) {
+      patch.personal_agent_user_id = owner
+      if (owner !== null) patch.available_to_agents = false
+      // ── NO APARTMENT OVERLAY ON SOMEBODY'S PERSONAL VIDEO, UNLESS ASKED FOR ───────────────
+      // The upload route defaults every new source to overlay_mode 'generate', because a library
+      // that is overwhelmingly property tours wants the headline, the price band and the
+      // branding composited on. A personal video wants none of that: it is a person, and
+      // stamping "Starting at $1,450" over it is the specific thing being ruled out.
+      //
+      // Applied only when this call does NOT name an overlay mode, so "unless explicitly
+      // selected" is literally true — sending overlayMode in the same request wins, and the
+      // EDITABLE loop above has already written it. Only ever applied when ASSIGNING; clearing
+      // the owner leaves the mode alone rather than silently undoing a deliberate choice.
+      if (owner !== null && !("overlayMode" in body)) patch.overlay_mode = "existing"
+    }
+    if (debut !== undefined) patch.debut_for_agent_user_id = debut
+    // THE TWO MUST NAME THE SAME PERSON. The database constraint refuses an incoherent pair; this
+    // says so in a sentence instead of surfacing a constraint name. Evaluated against the row as
+    // it WILL be, so changing one of the two in a single call is checked against the other's new
+    // value rather than its old one.
+    const finalOwner = (patch.personal_agent_user_id ?? cur.personal_agent_user_id ?? null) as string | null
+    const finalDebut = (patch.debut_for_agent_user_id ?? cur.debut_for_agent_user_id ?? null) as string | null
+    if (finalOwner && finalDebut && finalOwner !== finalDebut) {
+      return NextResponse.json(
+        { error: "a video reserved for one person cannot be another person's first video — it could never publish there" },
+        { status: 400 },
+      )
+    }
   }
 
   // Prepared PUBLIC post (overlay/caption/hashtags) — SA-only overrides stored inside the
@@ -169,18 +249,44 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   // external_post_id — the only record that something actually reached Instagram.
   const { data: deps, error: depErr } = await supabase
     .from("social_posts")
-    .select("id, published_at")
+    .select("id, published_at, external_post_id, approved_at, status")
     .eq("source_content_id", id)
   if (depErr) return NextResponse.json({ error: "delete_failed" }, { status: 500 })
-  const posts = deps ?? []
-  const published = posts.filter((p) => (p as { published_at: string | null }).published_at).length
+  type DepRow = { id: string; published_at: string | null; external_post_id: string | null; approved_at: string | null; status: string | null }
+  const posts = (deps ?? []) as DepRow[]
+  const published = posts.filter((p) => p.published_at).length
 
-  if (posts.length > 0) {
+  // ── WHAT MAY GO WITH THE SOURCE, AND WHAT MAY NEVER ───────────────────────────────────────
+  // This route used to refuse on ANY dependent post, which made the trash icon unusable for the
+  // commonest mistake there is: uploading the wrong file. Opening a new upload in the editor
+  // creates a draft post (created_via 'edit_initial') within seconds, and from that moment the
+  // source could not be deleted — while the refusal's own hint said to "delete those posts first",
+  // an action the library offers no way to perform. The video became permanent by accident.
+  //
+  // THIS IS NOT A CASCADE, and the database still forbids one: the foreign key remains ON DELETE
+  // RESTRICT, exactly as 20261009000002 made it. Nothing is destroyed implicitly. A plain draft is
+  // deleted by this route EXPLICITLY, counted in the refusal the operator confirms, and only when
+  // every dependent is such a draft.
+  //
+  // A row is removable ONLY if all four hold. Each one is a different way of being real work:
+  //   • not published      — a published row is the only record something reached the platform
+  //   • no external_post_id — it reached a platform even if published_at was never written back
+  //   • not approved        — approval is a deliberate act, not a by-product of opening an editor
+  //   • status 'draft'      — 'ready' means a render exists; that is work, not a stray row
+  // Anything else blocks, and the refusal names what blocked it. The protection this file exists
+  // for is unchanged: a master with published history, approved posts or renders still cannot be
+  // deleted here at all.
+  const blocking = posts.filter(
+    (p) => p.published_at || p.external_post_id || p.approved_at || (p.status ?? "") !== "draft",
+  )
+  const removableDrafts = posts.filter((p) => !blocking.includes(p))
+
+  if (blocking.length > 0) {
     return NextResponse.json({
       error: "source_has_dependents",
-      detail: `This source video is used by ${posts.length} post${posts.length === 1 ? "" : "s"}${published ? `, ${published} of which ${published === 1 ? "is" : "are"} published` : ""}.`,
-      counts: { posts: posts.length, published },
-      hint: "Delete or re-point those posts first. Published posts are historical records and are never deleted automatically.",
+      detail: `This source video is used by ${blocking.length} post${blocking.length === 1 ? "" : "s"} that cannot be removed with it${published ? `, ${published} of which ${published === 1 ? "is" : "are"} published` : ""}.`,
+      counts: { posts: posts.length, published, blocking: blocking.length, drafts: removableDrafts.length },
+      hint: "Published, approved and rendered posts are kept. Re-point or handle those posts first; unpublished drafts can be removed with the source.",
     }, { status: 409 })
   }
 
@@ -192,8 +298,12 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   if (body.confirm !== "delete-source-video") {
     return NextResponse.json({
       error: "confirmation_required",
-      detail: "Original source videos are protected. Deleting one requires explicit confirmation.",
-      counts: { posts: 0, published: 0 },
+      // The draft count is reported so the confirmation names everything it covers. It used to be
+      // hardcoded to zero, which was true only while any dependent at all was a hard refusal.
+      detail: removableDrafts.length > 0
+        ? `Original source videos are protected. This one also has ${removableDrafts.length} unpublished draft${removableDrafts.length === 1 ? "" : "s"}, which will be removed with it.`
+        : "Original source videos are protected. Deleting one requires explicit confirmation.",
+      counts: { posts: posts.length, published: 0, blocking: 0, drafts: removableDrafts.length },
       hint: 'Resend with {"confirm":"delete-source-video"}. An Archive Source option is planned so originals need not be destroyed at all.',
     }, { status: 409 })
   }
@@ -244,6 +354,29 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   //
   // The row delete stays on the RLS client — least privilege, and RLS re-checks ownership at the
   // moment of the write rather than trusting the read above.
+  // THE DRAFTS FIRST, or the foreign key refuses the row below — which is the point of leaving it
+  // RESTRICT. Done after the journal, so a failure here is recorded rather than silent, and on the
+  // RLS client so ownership is re-checked at the moment of the write.
+  if (removableDrafts.length > 0) {
+    const { error: draftErr } = await supabase
+      .from("social_posts")
+      .delete()
+      .in("id", removableDrafts.map((p) => p.id))
+      .is("published_at", null)
+      .is("external_post_id", null)
+      .is("approved_at", null)
+      .eq("status", "draft")
+    // The filters are repeated on the write, not trusted from the read: a post approved between
+    // the count and now must survive, and then RESTRICT stops the source delete below.
+    if (draftErr) {
+      await mark({ status: "aborted", failure_reason: `draft_delete_failed: ${draftErr.message}` })
+      return NextResponse.json({
+        error: "delete_failed",
+        detail: "The unpublished drafts could not be removed, so nothing was deleted. Your video is untouched.",
+      }, { status: 500 })
+    }
+  }
+
   const { error: delErr } = await supabase.from("social_content").delete().eq("id", id)
   if (delErr) {
     // RESTRICT may still fire here if a post was created between the count above and now — the
@@ -280,5 +413,5 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
     }
   }
   await mark({ status: "completed", file_removed_at: new Date().toISOString() })
-  return NextResponse.json({ ok: true, journalId })
+  return NextResponse.json({ ok: true, journalId, removedDrafts: removableDrafts.length })
 }

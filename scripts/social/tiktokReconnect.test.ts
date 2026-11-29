@@ -27,20 +27,64 @@ const sql = read("supabase/migrations/20260921000000_tiktok_connection.sql")
 
 // ── 1. THE BUTTON ───────────────────────────────────────────────────────────
 console.log("1. Reconnect shows on a connected card, not only an expired one:")
-const ttCard = ui.slice(ui.indexOf("TikTok subsection"), ui.indexOf("Pending Invitations"))
+// THE CARD IS NOW A FUNCTION, not a block of JSX inside a platform subsection — the page groups
+// accounts by owner and renders each through tiktokCard. The slice follows it; every claim below
+// is the one that was here before.
+const ttCard = ui.slice(ui.indexOf("── TIKTOK CARD"), ui.indexOf("── A PENDING INVITATION"))
+const caps = read("lib/social/accountCapabilities.ts")
 ok("the TikTok card was located", ttCard.length > 500)
 ok("Reconnect is NOT gated on expiry any more", !/\{tiktok\.expired && <a href=\{TT_CONNECT\}/.test(ttCard))
-ok("Reconnect renders unconditionally, pointing at the connect endpoint",
-  /<a href=\{TT_CONNECT\}[^>]*>Reconnect<\/a>/.test(ttCard))
-ok("Disconnect is still offered beside it", /onClick=\{\(\) => void tiktokDisconnect\(\)\}>Disconnect<\/button>/.test(ttCard))
-ok("the Connected / Reconnect-needed STATUS is still driven by expiry (unchanged)",
-  /tiktok\.expired \? \([\s\S]{0,400}?Reconnect needed[\s\S]{0,400}?\) : \([\s\S]{0,300}?Connected/.test(ttCard))
+// ── THE RESTATED CLAIM, AND WHY IT IS THE SAME ONE ──────────────────────────
+// The original hazard was that on a healthy connection the only visible control was Disconnect.
+// Reconnect is now the PRIMARY action when the sign-in has expired and sits in Advanced otherwise
+// — but so does Disconnect, and Reconnect comes first. The thing being prevented is unchanged:
+// the destructive action is never easier to reach than the repair.
+ok("Reconnect is always reachable, pointing at the connect endpoint",
+  /state === "reconnect_needed" && <a href=\{TT_CONNECT\}/.test(ttCard)
+    && /state !== "reconnect_needed" && advancedRow\("Re-authorize"/.test(ttCard))
+ok("…and is never harder to reach than Disconnect",
+  ttCard.indexOf('advancedRow("Re-authorize"') > 0
+    && ttCard.indexOf('advancedRow("Re-authorize"') < ttCard.indexOf('advancedRow("Disconnect this account"'))
+ok("Disconnect is still offered beside it", /onClick=\{\(\) => tiktokDisconnect\(t\)\}>Disconnect<\/button>/.test(ttCard))
+// EXPIRY STILL DRIVES THE STATUS — for a destination that publishes with OUR token. It no longer
+// does for a Buffer-routed one, and that is a deliberate change rather than a loosening.
+//
+// A Buffer-routed row holds none of our credentials: sa_get_buffer_destination returns an api_key
+// and a channel id, with no token and no expiry anywhere in its signature. Its token_expires_at is
+// a leftover from however the account was first connected. Reading it as "Reconnect Needed" told
+// the operator to repair an account that publishes perfectly well — which is precisely what both
+// of Jay's TikTok cards would have said, their native tokens having expired on 2026-11-20, and
+// what Lisette's two would say from the day they were created, having never held a token at all.
+//
+// A Buffer channel that genuinely cannot publish says so through isDisconnected / isLocked, which
+// the worker checks per publish. So nothing stopped being watched; the watch moved to the thing
+// that actually reports.
+ok("the status is driven by expiry for a destination that uses our own token",
+  /input\.status === "error" \|\| \(input\.expired && !input\.bufferRouted\)/.test(caps))
+ok("…and expiry is ignored for a Buffer-routed destination, which holds no token of ours",
+  /bufferRouted/.test(caps) && /\(input\.expired && !input\.bufferRouted\)/.test(caps),
+  "a routed row's token_expires_at describes a credential it does not publish with")
+ok("…and the TikTok card passes the routing flag through, so the badge can act on it",
+  /connectionStatus\(\{ status: t\.status \?\? "connected", expired: t\.expired, bufferRouted: t\.bufferRouted \}\)/.test(ttCard))
+ok("…and a connection error is STILL reconnect-needed even when routed",
+  /input\.status === "error" \|\|/.test(caps),
+  "routing excuses a stale token, never a broken connection")
+ok("…and the reason is recorded where the next reader will be standing",
+  /holds none of our tokens|publishes with the Buffer key/i.test(caps))
 ok("Reconnect does NOT call disconnect first — it is a plain link, not a handler",
-  !/Reconnect<\/a>/.test(ttCard.replace(/<a href=\{TT_CONNECT\}[^>]*>Reconnect<\/a>/, "")) 
-  && !/tiktokDisconnect[\s\S]{0,120}TT_CONNECT/.test(ttCard))
+  !/tiktokDisconnect[\s\S]{0,120}TT_CONNECT/.test(ttCard)
+    && (ttCard.match(/<a href=\{TT_CONNECT\}/g) ?? []).length === (ttCard.match(/TT_CONNECT/g) ?? []).length)
 ok("the button explains that nothing is disconnected", /title="Re-authorize this TikTok account\. Nothing is disconnected/.test(ttCard))
-ok("the 'Connect TikTok directly' link is still only for the no-connection case",
-  /\{tiktokConfigured && !tiktok && \([\s\S]{0,300}?Connect TikTok directly/.test(ui))
+// ADDING IS NOT SOMETHING A CARD CAN DO. It used to be a second TT_CONNECT link sitting below the
+// list, which is why the old suite counted links to keep the two apart. The add flow is now a
+// button that opens the shared sheet, so the separation is structural rather than positional.
+ok("no card offers an add control", !/openAdd\(/.test(ttCard))
+ok("the add control is no longer gated on having no connections",
+  !/\{tiktokConfigured && tiktoks\.length === 0/.test(ui))
+ok("…and it states which account to sign in as",
+  /Sign in as the account you want to <strong>add<\/strong>/.test(ui))
+ok("…and warns that an already-connected account is re-authorized instead",
+  /re-authorizes it instead[\s\S]{0,120}access token is\s*\n?\s*replaced/.test(ui))
 
 // ── 2. STARTING THE FLOW CHANGES NOTHING ────────────────────────────────────
 console.log("\n2. the connect route only starts OAuth — it cannot disconnect or write:")
@@ -102,15 +146,36 @@ ok("video.upload is still NOT requested", !(TIKTOK_SCOPES as readonly string[]).
 ok("the card invokes no publishing endpoint or handler (its only 'publish' is the section's own label)",
   !/\/api\/[^"']*publish|publishPost|startPublish|TikTokPostConfirm/.test(ttCard))
 {
-  // The connected card is the block between the "no account connected yet" branch and the
-  // subsection's trailing "Connect TikTok directly" link (the NOT-connected branch).
-  const connectedCard = ttCard.slice(ttCard.indexOf("No TikTok account connected yet"), ttCard.indexOf("{tiktokConfigured && !tiktok &&"))
+  // THE CONNECTED ROW is now the card function itself — there is no "no account connected yet"
+  // branch to slice from, because an owner with no account on a platform gets an empty slot
+  // rendered by emptySlot() instead, outside the card entirely.
+  //
+  // The part that MATTERS is unchanged and is what this asserts: the card holds ONE connect
+  // action for THIS account, in two mutually exclusive branches so exactly one ever renders, and
+  // every button in it is drawn from the known safe set. Nothing in it connects a DIFFERENT
+  // account, publishes, or acts on another row.
+  const connectedCard = ttCard
   ok("the connected card was located", connectedCard.includes("Reconnect") && connectedCard.includes("Disconnect"))
-  ok("its only controls are ONE Reconnect and ONE Disconnect",
-    (connectedCard.match(/<a href=\{TT_CONNECT\}/g) ?? []).length === 1
-    && (connectedCard.match(/<button type="button"/g) ?? []).length === 1)
-  ok("the second TT_CONNECT link is the NOT-connected branch, outside the card",
-    (ttCard.match(/<a href=\{TT_CONNECT\}/g) ?? []).length === 2 && /\{tiktokConfigured && !tiktok &&[\s\S]{0,300}TT_CONNECT/.test(ttCard))
+  ok("the connect links are mutually exclusive branches, so exactly one renders", (() => {
+    const links = connectedCard.match(/<a href=\{TT_CONNECT\}/g) ?? []
+    return links.length === 2
+      && /state === "reconnect_needed" && <a href=\{TT_CONNECT\}/.test(connectedCard)
+      && /state !== "reconnect_needed" && advancedRow\("Re-authorize"/.test(connectedCard)
+  })())
+  ok("…and its buttons are only the expected per-account controls", (() => {
+    const labels = [...connectedCard.matchAll(/>([A-Za-z ]+)<\/button>/g)].map((m) => m[1].trim())
+    // Pause/Resume, Change (the relabelled Rename) and Disconnect are the per-account controls.
+    // Save/Cancel moved to the shared rename field, rendered outside this card by both platforms.
+    const allowed = new Set(["Resume", "Pause", "Change", "Disconnect"])
+    return labels.length === 4 && labels.every((l) => allowed.has(l))
+  })())
+  ok("…exactly one of which is the destructive one",
+    (connectedCard.match(/>Disconnect<\/button>/g) ?? []).length === 1)
+  // The add flow's own connect link lives in the shared Add Account sheet, outside every card —
+  // asserted by where it is, not by counting links in a subsection.
+  ok("the add flow's connect link is in the Add sheet, outside every card",
+    ui.indexOf('<a href={TT_CONNECT} className={btnPrimary}>Continue to TikTok</a>') > 0
+      && !ttCard.includes("Continue to TikTok"))
 }
 
 console.log(`\nTikTok reconnect: ${pass} passed, ${fail} failed`)

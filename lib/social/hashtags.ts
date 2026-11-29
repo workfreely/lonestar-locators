@@ -243,6 +243,73 @@ export function hashtagLimitFor(selected: Iterable<string>, fallback = MAX_HASHT
   return limits.length ? Math.min(...limits) : fallback
 }
 
+// ── TEMPLATE-SPECIFIC HASHTAGS ───────────────────────────────────────────────────────────────
+//
+// One template, T34 Military Special, states its own five tags instead of drawing from the market
+// bank. It is a CAMPAIGN: the audience is military renters, so #militarylife and #militaryhousing
+// carry it in a way no market/property ranking would ever produce.
+//
+// EVERY OTHER TEMPLATE IS UNAFFECTED BY CONSTRUCTION. templateHashtags returns null for anything
+// it does not name, and every caller treats null as "use buildHashtags" — so the ranked bank is
+// still the only source for the other thirty-three, and there is no branch anywhere that could
+// accidentally widen this.
+
+/** The three that never change, in their approved order. */
+export const MILITARY_SPECIAL_FIXED_HASHTAGS = ["#militarylife", "#relocation", "#militaryhousing"] as const
+
+/**
+ * The CITY a market's hashtags are built from.
+ *
+ * A transformation by default — lowercase, with everything that is not a letter or a digit removed
+ * — so "San Antonio" → "sanantonio", "Fort Worth" → "fortworth", and a market added later needs no
+ * entry here.
+ *
+ * ONE market overrides it. **DFW is a metroplex, not a city**, and #movingtodfw is not a tag anyone
+ * searches: the curated bank already answers DFW's relocation tag with #movingtodallas, and these
+ * five follow it rather than inventing a DFW-specific pair. That is the only entry below, and it
+ * exists because a region's abbreviation is not a city name — not as a general escape hatch.
+ */
+const MARKET_HASHTAG_CITY: Record<string, string> = { dfw: "dallas" }
+
+export function marketHashtagSlug(market: string | null | undefined): string {
+  const slug = normalizeSocialMarket(market).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
+  return MARKET_HASHTAG_CITY[slug] ?? slug
+}
+
+/**
+ * The hashtags a TEMPLATE dictates, or null when it dictates none.
+ *
+ * Military Special: the three fixed tags, then #movingto{city} and #{city}apartments built from
+ * the selected market — exactly five, in that order. A blank market yields the three fixed tags
+ * alone rather than #movingto or #apartments, because half a tag is worse than a missing one and
+ * nothing here may invent a city.
+ */
+export function templateHashtags(
+  template: string | null | undefined,
+  market: string | null | undefined,
+): string[] | null {
+  if ((template ?? "").trim() !== "military_special") return null
+  const city = marketHashtagSlug(market)
+  const fixed = [...MILITARY_SPECIAL_FIXED_HASHTAGS]
+  return city ? [...fixed, `#movingto${city}`, `#${city}apartments`] : fixed
+}
+
+/**
+ * The hashtags for one post: the template's own when it has them, else the ranked market bank.
+ *
+ * The ONE place that decision is made, so the editor's load, its metadata sync and its Suggest
+ * button cannot disagree about it — which is what stops the market suggestion system overwriting
+ * a template's own five.
+ */
+export function hashtagsForPost(
+  template: string | null | undefined,
+  market: string | null | undefined,
+  propertyType?: string | null,
+): string[] {
+  return (templateHashtags(template, market) ?? buildHashtags(market, MAX_HASHTAGS, propertyType))
+    .slice(0, MAX_HASHTAGS)
+}
+
 /** Normalize a user-entered tag to a single #token (letters/digits/underscore). */
 export function normalizeHashtag(raw: string): string {
   const t = (raw || "").trim().replace(/^#+/, "").replace(/[^\p{L}\p{N}_]/gu, "")

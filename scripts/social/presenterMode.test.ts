@@ -174,6 +174,11 @@ console.log("\nInstagram is TikTok's composition shifted up, and nothing else:")
   const shifted = JSON.parse(JSON.stringify(igL))
   shifted.headline.topPx += SHIFT
   shifted.detail.topPx += SHIFT
+  // `platform` is an identity tag on the layout, not geometry — it is what lets the CSS preview
+  // resolve the same adaptive tracking the renderer will. Two layouts that are a rigid
+  // translation of each other are still FOR different platforms, so it is normalised out here;
+  // every field that describes a pixel is still compared.
+  shifted.platform = ttL.platform
   ok("shifting it back down reproduces TikTok's layout EXACTLY — nothing else differs",
     JSON.stringify(shifted) === JSON.stringify(ttL))
 
@@ -272,14 +277,19 @@ console.log("\nshadows, fitting and the single composition pipeline:")
     /computeOverlayLayout\([^)]*avatarVisible\)/.test(ed))
   ok("no second overlay/composition path was introduced",
     (rv.match(/buildPresenterFilter\(/g) ?? []).length === 1)
-  ok("renderPost still supplies the clip to the renderer",
-    /presenterPath:\s*presenterLocal/.test(code(readFileSync("lib/social/renderPost.ts", "utf8"))))
+  // Phase A moved the mapping into renderFromSpec: the spec names the avatar by STORAGE path and
+  // the renderer resolves it to the downloaded file. Both halves are asserted, so a spec that
+  // carries the clip but never passes it on still fails here.
+  ok("renderPost still supplies the clip to the renderer", (() => {
+    const rp = code(readFileSync("lib/social/renderPost.ts", "utf8"))
+    return /presenter:\s*presenterStorage/.test(rp) && /presenterPath:\s*at\(spec\.media\.presenter\)/.test(rp)
+  })())
 }
 
 // ── 7. NOTHING ELSE CHANGED ───────────────────────────────────────────────────────────────────
 console.log("\nselector and identities untouched:")
-ok("33 registered identities", OVERLAY_TEMPLATES.length === 33)
-ok("31 visible selections", OVERLAY_TEMPLATE_ORDER.length === 31)
+ok("34 registered identities", OVERLAY_TEMPLATES.length === 34)
+ok("32 visible selections", OVERLAY_TEMPLATE_ORDER.length === 32)
 ok("the hidden pair is still registered and still hidden",
   (OVERLAY_TEMPLATES as readonly string[]).includes("market_type") &&
   !(OVERLAY_TEMPLATE_ORDER as readonly string[]).includes("market_type") &&

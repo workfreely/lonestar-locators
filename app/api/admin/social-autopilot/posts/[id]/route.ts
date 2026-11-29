@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
+import { isBufferRouted, type RoutableConnection } from "@/lib/social/bufferRoute"
 import { requirePlatformAdmin, type PlatformAdminGuardOk } from "@/lib/auth/requirePlatformAdmin"
 import { signMedia } from "@/lib/social/signedMedia"
 import { supabaseAdmin } from "@/lib/supabase/admin"
@@ -6,6 +7,7 @@ import { isValidPostType } from "@/lib/social/postTypes"
 import { normalizeHashtag, hashtagLimitForPlatform } from "@/lib/social/hashtags"
 import { isOverlayTemplate } from "@/lib/social/composePost"
 import { renderAffectingChanges, valueChanged } from "@/lib/social/renderInvalidation"
+import { sameSlot } from "@/lib/social/scheduleSlot"
 import {
   publishAffectingChanges, normaliseInteractions, hasCompleteTikTokSettings, readSavedSettings,
   TIKTOK_PRIVACY_LEVELS, TIKTOK_DISCLOSURES,
@@ -13,7 +15,7 @@ import {
 import {
   resolvePresenterClip, clipForRender, effectiveIntroVoiceClipId, type PresenterClipStatus,
 } from "@/lib/social/presenterClipCache"
-import { isSocialDestination } from "@/lib/social/destinations"
+import { DESTINATIONS, isSocialDestination } from "@/lib/social/destinations"
 import { ensureStoryCompanion } from "@/lib/social/storyCompanion"
 import { hasRender, isRenderedReady, type LaneFacts } from "@/lib/social/postLane"
 import { resolveSourcePath } from "@/lib/social/sourcePath"
@@ -286,13 +288,22 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   // the footage lock and means exactly the same thing here.
   if ("destination" in body && isSocialDestination(body.destination) && !isPublished) {
     patch.destination = body.destination
-    // The legacy `platform` column is deliberately NOT written alongside it. It is a protected
-    // column (owner, source, platform, published_at, render pointers are never patched here), and
-    // it does not need to follow: destinationFromLegacyPlatform is consulted only when destination
-    // is NULL, so once a destination exists every geometry path — renderPost, the TikTok publish
-    // guard, the editor preview — reads the destination and ignores platform entirely. The one
-    // other reader, the stored-hashtag cap, does not affect TikTok, whose hashtags are generated
-    // separately by buildTikTokCaptionPayload rather than taken from the stored set.
+    // ── AND THE PROVIDER FOLLOWS IT ───────────────────────────────────────────────────────────
+    // This used to write `destination` ALONE, on the stated grounds that `platform` is a protected
+    // column and that every GEOMETRY path — renderPost, the TikTok publish guard, the editor
+    // preview — reads the destination once one exists. Both halves were true, and the conclusion
+    // was still wrong, because the planner is not a geometry path: it grouped by `platform`, so a
+    // post pointed at TikTok here stayed in the INSTAGRAM rotation, got assigned to an Instagram
+    // connection, and was then refused by the Instagram worker at its publishability gate and
+    // failed to needs_attention. Six production rows carry that shape, created over a month.
+    //
+    // The planner now derives the network from the destination (autopilotEligibility.providerOf),
+    // which makes the mismatch harmless — and this makes it impossible, so the two columns cannot
+    // drift again and no future reader of `platform` inherits the problem. One fact, one answer.
+    //
+    // Written only when the destination changes, only on an unpublished post (the guard above), and
+    // taken from the destination registry rather than mapped by hand.
+    patch.platform = DESTINATIONS[body.destination].provider
   }
   if ("postName" in body) patch.post_name = str(body.postName, 300)
   if (typeof body.postType === "string" && isValidPostType("instagram", body.postType)) patch.post_type = body.postType
@@ -700,6 +711,27 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       }
       patch.approved_at = new Date().toISOString()
       approvedNow = true
+      // ── THE ADMINISTRATOR'S APPROVAL IS THE REVIEW ────────────────────────────────────────
+      // Set by the platform owner, 25 Nov 2026: the administrator approves on behalf of every
+      // connected agent account, and an agent is not required to approve their own video a
+      // second time. Before this, a re-render set needs_review_at on an agent-owned post and
+      // only the agent's own decision endpoint cleared it, so an owner-driven change — a new
+      // overlay treatment across the library, say — parked every agent post until each agent
+      // happened to log in.
+      //
+      // WHAT THIS DOES NOT DO, deliberately. The trigger that raises the flag is untouched, so a
+      // change to an agent's video is still detected, still recorded with its reason, and still
+      // shown in the editor. The publish-time gate is untouched, so a post whose review is
+      // unresolved still cannot go out. The agent's own decide endpoint is untouched, so they can
+      // still approve or decline their own posts. What changes is only WHO can satisfy the
+      // review: an explicit administrator approval now counts as one, because that is what it is
+      // — somebody with authority looked at this specific rendered video and said yes.
+      //
+      // The cost is real and worth naming: an agent can now have a re-rendered video posted to
+      // their account without having seen it themselves. That is the owner's call to make about
+      // their own platform, and it is recorded here rather than left implicit in a cleared flag.
+      patch.needs_review_at = null
+      patch.needs_review_reason = null
     } else if (body.approved === false) {
       patch.approved_at = null
     }
@@ -736,7 +768,27 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     // settings and scheduling in one call works, while scheduling a post whose settings were
     // cleared since the request began does not.
     const destNow = (patch.destination ?? stored?.destination) as string | null
+    // ── WHOSE API CARRIES IT DECIDES WHOSE SETTINGS APPLY ───────────────────────────────────
+    // The gate below exists for TikTok's own Content Posting API, where WE send the post and must
+    // therefore replay privacy, interactions and disclosure the creator chose. A Buffer-routed
+    // destination does not use that API: Buffer publishes it under the channel's own settings,
+    // held in Buffer, and our three columns have nothing to do with it. Demanding them here made
+    // every Buffer TikTok post unschedulable from the editor — on columns that are not in the
+    // database — which is the same shape of defect as the disclosure refusal already removed from
+    // the Buffer worker. Read from the post's own destination row; a post with no connection, or
+    // a half-configured one, is NOT Buffer-routed and keeps the full gate.
+    let tiktokViaBuffer = false
     if (destNow === "tiktok_video") {
+      const { data: connRow } = await supabase
+        .from("social_posts")
+        .select("destination_connection:connection_id(buffer_account_id, buffer_channel_id)")
+        .eq("id", id)
+        .maybeSingle()
+      const raw = (connRow as { destination_connection?: unknown } | null)?.destination_connection
+      const conn = (Array.isArray(raw) ? raw[0] : raw) as RoutableConnection | null | undefined
+      tiktokViaBuffer = isBufferRouted(conn ?? null)
+    }
+    if (destNow === "tiktok_video" && !tiktokViaBuffer) {
       // Without the columns there is no stored decision to replay, which is exactly what this gate
       // refuses — so it answers with the same 409 it always did, reached without running a query
       // that would fail on a column PostgREST cannot find.
@@ -779,13 +831,24 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       if (isNaN(when.getTime())) return NextResponse.json({ error: "invalid scheduledAt" }, { status: 400 })
       // Same gate as intent:"schedule". This bare path sets a date WITHOUT touching status, so on
       // its own it cannot publish anything — but a post already at status='scheduled' would have
-      // its slot moved, and gating both keeps "a date is only ever set on an approved post" true
+      // its slot moved, and gating both keeps "a date is only ever MOVED on an approved post" true
       // without anyone having to reason about which path they took.
-      const { data: appr } = await supabase.from("social_posts").select("approved_at").eq("id", id).maybeSingle()
-      if (!(appr as { approved_at?: string | null } | null)?.approved_at) {
-        return NextResponse.json({ error: "not_approved", detail: "This post has not been approved." }, { status: 409 })
+      //
+      // ── A SAVE IS NOT A RESCHEDULE ──────────────────────────────────────────────────────────
+      // Save Draft re-sends the slot the post already holds, so this gate used to refuse every
+      // edit to a scheduled post that was not approved — the "Couldn't save." an operator sees
+      // while adding a voiceover to a scheduled video. An unchanged slot is neither set nor
+      // moved, so it is a no-op: not gated, and NOT WRITTEN either, which also preserves a stored
+      // value carrying seconds that the editor's minute-granularity field cannot express. See
+      // lib/social/scheduleSlot.ts; the gate below is untouched for a slot that really moves.
+      const { data: appr } = await supabase.from("social_posts").select("approved_at, scheduled_at").eq("id", id).maybeSingle()
+      const current = appr as { approved_at?: string | null; scheduled_at?: string | null } | null
+      if (!sameSlot(current?.scheduled_at, when.toISOString())) {
+        if (!current?.approved_at) {
+          return NextResponse.json({ error: "not_approved", detail: "This post has not been approved." }, { status: 409 })
+        }
+        patch.scheduled_at = when.toISOString()
       }
-      patch.scheduled_at = when.toISOString()
     } else patch.scheduled_at = null   // UNSCHEDULING is always allowed — it only ever removes risk
   }
 

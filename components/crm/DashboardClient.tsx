@@ -820,7 +820,13 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
       // And run Quick Match, ONCE, for a client whose credit, rental history or criminal
       // background makes ordinary approval uncertain. Runs after the map is on screen for the
       // same reason: nothing the client already has waits on it.
-      runQuickMatchDraft(id, active)
+      // …then, only if it wrote rows, ask the commute pass again. The two run in this order on
+      // every open, so the first pass above could not have seen the pairs the draft was about to
+      // create. Without this an anchored client's slot one stays the generated area line until
+      // some later event, and the real drive time waits a visit for no reason.
+      void runQuickMatchDraft(id, active).then((wrote) => {
+        if (wrote && active) mergeCommuteRows(id, active)
+      })
     })()
     return () => { active = false }
   }, [selectedLeadId])
@@ -844,23 +850,36 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
    * re-reads the client's rows through the SAME loader the page uses, so the new cards appear
    * with their rating, website and specials already resolved instead of after a reload.
    */
-  const runQuickMatchDraft = useCallback(async (leadId: number | string, active = true) => {
-    if (isDemoLeadId(leadId)) return
-    let body: { inserted?: number } | null = null
+  const runQuickMatchDraft = useCallback(async (leadId: number | string, active = true): Promise<boolean> => {
+    if (isDemoLeadId(leadId)) return false
+    let body: {
+      inserted?: number
+      highlights?: { canonical_property_key: string; reasons: string[] }[]
+    } | null = null
     try {
       const res = await fetch(`/api/admin/quick-match/${leadId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "initial" }),
       })
-      if (!res.ok) return
+      if (!res.ok) return false
       body = await res.json()
     } catch {
       // Offline, or the route is not deployed. Quick Match is additive; the section is correct
       // without it, so a failure here is silent rather than a broken workspace.
-      return
+      return false
     }
-    if (!active || !body || !body.inserted) return
+    if (!active || !body || !body.inserted) return false
+    // "Why I chose this for you" for the pairs the draft just created, merged exactly as
+    // mergeCommuteRows merges a drive time — so the lines are on screen with no refetch.
+    const written = body.highlights ?? []
+    if (written.length > 0) {
+      setReasonsByKey((prev) => {
+        const next = new Map(prev)
+        for (const h of written) next.set(String(h.canonical_property_key), h.reasons ?? [])
+        return next
+      })
+    }
     const { data, error } = await supabase
       .from("lead_recommendations")
       .select("*")
@@ -868,9 +887,11 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
       .order("sort_order", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: true })
       .order("id", { ascending: true })
-    if (error || !data || !active) return
+    // Rows WERE inserted server-side even when this local refetch fails, so the commute pass
+    // still has new pairs to cover — hence true on both of these paths, not just the happy one.
+    if (error || !data || !active) return true
     const enriched = await attachCatalogRatings(data, supabase)
-    if (!active) return
+    if (!active) return true
     // Replace THIS client's rows only. Every other client's rows in the shared array are left
     // exactly as they were.
     const others = localRecommendationsRef.current.filter(
@@ -879,6 +900,66 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
     const next = [...others, ...enriched]
     localRecommendationsRef.current = next
     setLocalRecommendations(next)
+    return true
+  }, [])
+
+  /**
+   * BACKFILL HIGHLIGHTS — the missing "Why I chose this for you" lines on Quick Match rows this
+   * client ALREADY HAS.
+   *
+   * For clients whose draft ran before the highlights shipped. It is NOT the refresh path: it
+   * sends `mode: "backfill"`, which returns from the route before persistQuickMatch is reached,
+   * so no recommendation is deleted, added or re-ranked and `quick_match_at` is not re-stamped.
+   *
+   * Which is why this merges the returned lines and DOES NOT refetch lead_recommendations the way
+   * runQuickMatchDraft does: there is nothing new to read. The cards keep their ids, their order
+   * and their arrangement because the rows themselves were never written.
+   *
+   * Scoped server-side to `origin = 'quick_match'`, so a property the locator picked themselves
+   * is never given generated wording.
+   */
+  const handleBackfillHighlights = useCallback(async (leadId: number | string) => {
+    if (isDemoLeadId(leadId)) return null
+    try {
+      const res = await fetch(`/api/admin/quick-match/${leadId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "backfill" }),
+      })
+      if (!res.ok) return null
+      const body = await res.json() as {
+        highlights?: { canonical_property_key: string; reasons: string[] }[]
+        corrected?: { canonical_property_key: string; reasons: string[]; after: string | null }[]
+        considered?: number
+        skipped?: { canonical_property_key: string; reason: string }[]
+      }
+      const written = body.highlights ?? []
+      // Rows whose EXISTING location line was rewritten or removed. Merged from the same
+      // response for the same reason the written ones are: the section shows the new wording
+      // without a refetch, and still without touching localRecommendations — no row moved.
+      const corrected = body.corrected ?? []
+      if (written.length > 0 || corrected.length > 0) {
+        setReasonsByKey((prev) => {
+          const next = new Map(prev)
+          for (const h of written) next.set(String(h.canonical_property_key), h.reasons ?? [])
+          for (const c of corrected) next.set(String(c.canonical_property_key), c.reasons ?? [])
+          return next
+        })
+      }
+      return {
+        written: written.length,
+        corrected: corrected.filter((c) => c.after !== null).length,
+        // A removed line is reported apart from a replaced one: the slot is now the locator's
+        // to fill, and that is a different thing to tell them.
+        cleared: corrected.filter((c) => c.after === null).length,
+        considered: body.considered ?? 0,
+        skipped: body.skipped ?? [],
+      }
+    } catch {
+      // Offline, or the route is not deployed. The section is correct without the highlights,
+      // so this reports nothing rather than breaking the workspace.
+      return null
+    }
   }, [])
 
   // Shared by the three EVENTS that can leave a drive time missing or stale: opening
@@ -2959,13 +3040,36 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
     // complete-follow-up, below) and the explicit `open-tour-follow-up` verb, which
     // Beast Voice still posts. Falls back to the lead's open rung when no id came
     // through, exactly as the verb handler always did.
+    // A Beast Companion button must never be a no-op. Every "open the modal" verb
+    // targets a specific row id, and when that row cannot be resolved the handler
+    // used to simply `return` — so the locator clicked and nothing happened, in the
+    // CRM or the panel. That is the symptom the answered-application ranking bug
+    // surfaced through (the panel's computed `computed-<leadId>` id has no row behind
+    // it), and it is the same symptom a stale panel produces on its own when the row
+    // was completed in another tab or on another device.
+    //
+    // Fixing the ranking removes the cause; this removes the silence. Say what
+    // happened in the error toast the CRM already has, and re-push the active client
+    // so the panel re-reads what the CRM actually holds — which is what makes the
+    // dead click self-healing rather than merely explained.
+    function companionStepUnavailable(lead: any, label: string, because?: string): void {
+      const who = String(lead?.first_name ?? "").trim() || "this client"
+      setStageError(
+        `Couldn't open ${label} — ${because ?? `that step is no longer open for ${who}`}. Beast Companion has been refreshed.`,
+      )
+      postCompanionActiveClient({ ...lead }, localNextActionsRef.current)
+    }
+
     function openTourFollowUpForAction(lead: any, actionId: unknown, fromConfirmedSend = false): void {
       const tf =
         localNextActionsRef.current.find((a: any) => actionId != null && String(a.id) === String(actionId)) ??
         localNextActionsRef.current.find(
           (a: any) => String(a.lead_id) === String(lead.id) && !a.completed && isTourFollowUpRow(a)
         )
-      if (!tf) return
+      if (!tf) {
+        companionStepUnavailable(lead, "Tour Follow-Up")
+        return
+      }
       const propId = (tf as any).property_id
       const fav =
         localFavoritesRef.current.find((f: any) => String(f.id) === String(propId)) ??
@@ -2974,7 +3078,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
       const tour = localToursRef.current.find(
         (t: any) => String(t.lead_id) === String(lead.id) && String(t.property_id ?? "") === String(propId) && t.status !== "canceled"
       )
-      if (!tour) return
+      if (!tour) {
+        companionStepUnavailable(lead, "Tour Follow-Up", "there is no tour on record for that property")
+        return
+      }
       openTourFollowUp(lead, tour, fav, (tf as any).id, fromConfirmedSend)
     }
 
@@ -3417,7 +3524,11 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               (payload.actionKey && String(a.action_key ?? "") === String(payload.actionKey)))
         )
         const completedTitle = String(followRow?.title ?? payload.title ?? "").trim()
-        if (!completedTitle) return
+        if (!completedTitle) {
+          setStageError("Couldn't tell which follow-up that was — nothing was changed. Please run it from the Agenda.")
+          postCompanionActiveClient({ ...lead }, localNextActionsRef.current)
+          return
+        }
 
         // ── PRE-LIST Contact FU branch ────────────────────────────────────────
         // A Contact FU1/FU2/FU3 completion runs the SEPARATE pre-list chase handler
@@ -4298,7 +4409,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "start_application" || String(a.title ?? "").trim().toLowerCase() === "apply")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Apply")
+          return
+        }
         handleStartApplication(lead, action)
         return
       }
@@ -4314,7 +4428,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "check_application" || String(a.title ?? "").trim().toLowerCase() === "check app" || String(a.title ?? "").trim().toLowerCase() === "check application")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Check Application")
+          return
+        }
         handleCheckApplication(lead, { action })
         return
       }
@@ -4330,7 +4447,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "confirm_lease" || String(a.title ?? "").trim().toLowerCase() === "confirm lease")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Confirm Lease")
+          return
+        }
         handleConfirmLease(lead, { action })
         return
       }
@@ -4346,7 +4466,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "get_invoice_details" || String(a.title ?? "").trim().toLowerCase() === "get invoice details")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Get Invoice Details")
+          return
+        }
         handleGetInvoiceDetails(lead, { action })
         return
       }
@@ -4362,7 +4485,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "send_invoice" || String(a.title ?? "").trim().toLowerCase() === "send invoice")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Send Invoice")
+          return
+        }
         handleSendInvoice(lead, { action })
         return
       }
@@ -4378,7 +4504,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "commission_paid" || String(a.title ?? "").trim().toLowerCase() === "confirm payment")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Confirm Payment")
+          return
+        }
         handleConfirmPayment(lead, { action })
         return
       }
@@ -4394,7 +4523,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
               !a.completed &&
               (String(a.action_key ?? "") === "send_rebate" || String(a.title ?? "").trim().toLowerCase() === "send rebate")
           )
-        if (!action) return
+        if (!action) {
+          companionStepUnavailable(lead, "Send Rebate")
+          return
+        }
         handleSendRebate(lead, { action })
         return
       }
@@ -5134,6 +5266,10 @@ export default function DashboardClient({ leads, nextActions, favorites, recomme
                     onSetAgentTopPick={handleSetAgentTopPick}
                     averageRentByKey={averageRentByKey}
                     onSaveAverageRent={handleSaveAverageRent}
+                    // Offered to Recommended Properties only, and BestMatches shows the control
+                    // only while a Quick Match row of this client's is actually missing its
+                    // lines — so a client with none, or one already backfilled, never sees it.
+                    onBackfillHighlights={handleBackfillHighlights}
                   />
                   {/* The engagement summary now lives INSIDE the action row (see BestMatches),
                       beside the Sent List History button it describes. It used to render here as

@@ -203,7 +203,11 @@ const searching = { id: 118, crm_status: "searching", next_action_date: null, fo
 }
 {
   // After: the persisted row the route now creates.
-  const due = new Date(Date.now() + 6 * HOUR).toISOString()
+  // STILL AHEAD, AND STILL TODAY. send_list is compared as an instant, so "today" means the
+  // deadline has not passed and falls on the local calendar day. A fixed +6h fixture silently
+  // became "upcoming" when the suite was run after 18:00 — the same clock-dependence this file
+  // documents elsewhere. Five minutes is ahead of now and on today's date at any hour but one.
+  const due = new Date(Date.now() + 5 * 60_000).toISOString()
   const after = rankLeadActions(searching as any, [row({ id: 200, due_at: due })] as any, getNextAction(searching))
   eq("the same title", after.primary.title, "Send List")
   eq("…now a persisted row", after.primary.kind, "manual")

@@ -77,6 +77,45 @@ export function isTourScheduled(lead: any, actions: { lead_id: number | string; 
   return hasCompleted && !hasOpen
 }
 
+// An Applied lead whose application outcome has already been RECORDED: its
+// `check_application` row is completed and none is open. "What's the application
+// status?" is answered once (lib/leads/applicationOutcomeWorkflow.ts), so the
+// Applied stage's automatic "Check App" must NOT re-surface — the successor the
+// outcome produced (Confirm Lease for Approved, the reopened Schedule Tour for
+// Denied/Canceled, the dated Follow Up for Other) is the real next step.
+//
+// This matters because the lead KEEPS its old `next_action_date` — the date the
+// Check Application was due — so without this gate the automatic action ranks
+// "overdue" and outranks the successor, which is due now. Every surface reads the
+// same ranking, so the Agenda, the board card, the Lead Panel and Beast Companion
+// all showed the answered step, and the Companion's button for it resolved to a
+// computed id with no row behind it and did nothing.
+//
+// Pending is deliberately NOT covered: its check_application is re-dated and kept
+// OPEN, so it is still the next step (and `hasEquivalentManual` already suppresses
+// the duplicate automatic entry). A later application for another property creates
+// a new open row, which reopens the gate exactly as it should.
+//
+// Same shape as isTourScheduled, with one difference: a `canceled` row is a closed
+// state here too, so it never counts as "still open".
+export function isApplicationOutcomeRecorded(
+  lead: any,
+  actions: { lead_id: number | string; title: string; completed: boolean; action_key?: string | null; status?: string }[],
+): boolean {
+  if (lead.crm_status !== "applied") return false
+  const isCheckApplicationRow = (a: { title: string; action_key?: string | null }) => {
+    const k = String(a.action_key ?? "").toLowerCase()
+    const t = String(a.title ?? "").trim().toLowerCase()
+    return k === "check_application" || t === "check app" || t === "check application"
+  }
+  const forThisLead = actions.filter((a) => String(a.lead_id) === String(lead.id) && isCheckApplicationRow(a))
+  const hasCompleted = forThisLead.some((a) => a.completed === true || a.status === "completed")
+  const hasOpen = forThisLead.some(
+    (a) => a.completed !== true && a.status !== "completed" && a.status !== "canceled",
+  )
+  return hasCompleted && !hasOpen
+}
+
 const PRIORITY_RANK: Record<"low" | "medium" | "high", number> = { high: 0, medium: 1, low: 2 }
 const URGENCY_RANK: Record<RankedAction["urgency"], number> = { overdue: 0, today: 1, upcoming: 2, none: 3 }
 
@@ -331,6 +370,12 @@ export function rankLeadActions(
   // later. Same shape as sequenceComplete; the predicate is the shared source.
   const tourScheduledComplete = isTourScheduled(lead, manualActions)
 
+  // Application outcome recorded: the check_application row is completed and none is
+  // open, so the Applied stage's automatic "Check App" must not re-surface over the
+  // successor the outcome produced. Same shape as tourScheduledComplete; the
+  // predicate is the shared source.
+  const applicationAnswered = isApplicationOutcomeRecorded(lead, manualActions)
+
   // Pre-list contact chase: a Contacted lead reached via an UNANSWERED attempt sits
   // in Contacted with an open Contact FU (contact_follow_up_1/2/3) — it is being
   // chased for a reply, NOT yet ready to build. Suppress the Contacted stage's
@@ -344,7 +389,7 @@ export function rankLeadActions(
   }
   const hasContactChase = lead.crm_status === "contacted" && openManual.some(isContactFollowUpRow)
 
-  const automatic: RankedAction | null = hasEquivalentManual || hasGuestCardProgression || sequenceComplete || tourScheduledComplete || hasContactChase ? null : {
+  const automatic: RankedAction | null = hasEquivalentManual || hasGuestCardProgression || sequenceComplete || tourScheduledComplete || applicationAnswered || hasContactChase ? null : {
     kind: "automatic",
     title: automaticLabel,
     dueAt: lead.next_action_date ?? null,

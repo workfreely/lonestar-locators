@@ -12,6 +12,8 @@
  * Closed state, no duplicate open Check Application, and Companion "Action · Property".
  */
 import { planForApplicationOutcome } from "@/lib/leads/applicationOutcome"
+import { rankLeadActions, isApplicationOutcomeRecorded } from "@/lib/nextActions"
+import { getNextAction } from "@/lib/nextAction"
 import { favoriteTourStateLabel } from "@/lib/leads/tourFollowUp"
 import { APPLICATION_OUTCOMES, type ApplicationStatus } from "@bc/companion-shared"
 import { buildActiveClientPayload } from "@/lib/companion/leadToDto"
@@ -206,6 +208,73 @@ const openChecks = (s: SimState) => s.actions.filter((a) => a.action_key === "ch
   ok(pp.lead.lastAction?.propertyName === "The Foundry", "Pending Last Action carries the property")
   ok(pp.lead.lastAction?.completedAt == null, "Pending Last Action has no completion timestamp (check stays open)")
   ok((pp.nextActions[0]?.title ?? "") === "Check App", "Pending → Next Action stays Check Application")
+}
+
+// ── Answered application must not re-surface as the Next Action ──────────────────
+//
+// REGRESSION (26 Nov 2026). An Applied lead keeps the `next_action_date` its Check
+// Application was due on, and the lead stays in `applied` after the outcome is
+// recorded. So the stage's automatic "Check App" was still being ranked, it was
+// OVERDUE by that stale date, and it outranked the successor the outcome had just
+// created — which is due now. Agenda, board card, Lead Panel and Beast Companion all
+// read the same ranking, so every one of them showed the step the locator had
+// already answered; and the Companion's button for it resolved to `computed-<leadId>`,
+// a row that does not exist, so clicking it did nothing.
+//
+// The fixtures above have no next_action_date, which is exactly why they passed
+// throughout. These carry one, in the past.
+{
+  const STALE = iso(-20 * 24 * HOUR) // the Check Application's old due date
+  const completedCheck = { id: "check-1", lead_id: LEAD, title: "Check App", action_key: "check_application", action_type: "workflow", property_id: FOUNDRY, property_name: "The Foundry", completed: true, status: "completed", completed_at: iso(0), due_at: STALE, priority: "medium" }
+  const openConfirmLease = { id: "cl-1", lead_id: LEAD, title: "Confirm Lease", action_key: "confirm_lease", action_type: "workflow", property_id: FOUNDRY, property_name: "The Foundry", completed: false, status: "open", due_at: iso(0), priority: "high" }
+  const reopenedSetupTour = { id: "st-1", lead_id: LEAD, title: "Setup Tour", action_key: "setup_tour", action_type: "workflow", property_id: null, property_name: null, completed: false, status: "open", due_at: iso(0), priority: "medium" }
+  const openCheck = { id: "check-2", lead_id: LEAD, title: "Check App", action_key: "check_application", action_type: "workflow", property_id: FOUNDRY, property_name: "The Foundry", completed: false, status: "open", due_at: STALE, priority: "medium" }
+
+  const approvedLead: any = { id: LEAD, crm_status: "applied", first_name: "Carlos", top_pick_favorite_id: FOUNDRY, application_status: "approved", next_action_date: STALE }
+
+  // The predicate itself.
+  ok(isApplicationOutcomeRecorded(approvedLead, [completedCheck, openConfirmLease] as any), "answered: completed check + none open")
+  ok(!isApplicationOutcomeRecorded(approvedLead, [openCheck] as any), "not answered while a check_application is open")
+  ok(!isApplicationOutcomeRecorded(approvedLead, [completedCheck, openCheck] as any), "re-applying (new open check) reopens the gate")
+  ok(!isApplicationOutcomeRecorded({ ...approvedLead, crm_status: "closed" }, [completedCheck] as any), "gate is Applied-only")
+  ok(
+    isApplicationOutcomeRecorded(approvedLead, [completedCheck, { ...openCheck, status: "canceled" }] as any),
+    "a canceled check_application is closed, not open",
+  )
+
+  // Ranking — the one chokepoint the Agenda, board, Lead Panel and Companion share.
+  const approvedRank = rankLeadActions(approvedLead, [completedCheck, openConfirmLease] as any, getNextAction(approvedLead))
+  ok(approvedRank.primary.title === "Confirm Lease", "Approved + stale overdue date → primary is Confirm Lease", approvedRank.primary.title)
+  ok(approvedRank.primary.kind === "manual", "the primary is a REAL row, so its button has something to open")
+  ok(approvedRank.primary.urgency !== "overdue", "the answered step's stale date no longer makes the lead overdue", approvedRank.primary.urgency)
+  ok(![approvedRank.primary, ...approvedRank.others].some((a) => a.kind === "automatic"), "the answered automatic action is not ranked at all")
+
+  const deniedLead: any = { id: LEAD, crm_status: "applied", first_name: "Carlos", top_pick_favorite_id: null, application_status: "denied", next_action_date: STALE }
+  const deniedRank = rankLeadActions(deniedLead, [completedCheck, reopenedSetupTour] as any, getNextAction(deniedLead))
+  ok(deniedRank.primary.title === "Setup Tour", "Denied + stale overdue date → primary is the reopened Schedule Tour", deniedRank.primary.title)
+
+  // Pending is untouched: its check stays OPEN and is still the next step.
+  const pendingLead: any = { id: LEAD, crm_status: "applied", first_name: "Carlos", top_pick_favorite_id: FOUNDRY, application_status: "pending", next_action_date: STALE }
+  const pendingRank = rankLeadActions(pendingLead, [openCheck] as any, getNextAction(pendingLead))
+  ok(pendingRank.primary.title === "Check App", "Pending → Check Application is still the primary", pendingRank.primary.title)
+  ok(pendingRank.primary.kind === "manual", "Pending's primary is the real open row, not the computed entry")
+
+  // An Applied lead that has NOT been answered yet still gets its automatic action.
+  const freshLead: any = { id: LEAD, crm_status: "applied", first_name: "Carlos", top_pick_favorite_id: FOUNDRY, application_status: null, next_action_date: STALE }
+  const freshRank = rankLeadActions(freshLead, [] as any, getNextAction(freshLead))
+  ok(freshRank.primary.kind === "automatic" && freshRank.primary.title === "Check App", "unanswered Applied lead keeps its automatic Check Application")
+
+  // Beast Companion reads the same ranking: the headline is the real row, and the
+  // payload carries no synthetic `computed-*` entry for the answered step.
+  const payload = buildActiveClientPayload(approvedLead, [completedCheck, openConfirmLease], null, null, "America/Chicago", [], [])
+  ok((payload.nextActions[0]?.title ?? "") === "Confirm Lease", "Companion headline = Confirm Lease", payload.nextActions[0]?.title)
+  ok(!payload.nextActions.some((a) => String(a.id).startsWith("computed-")), "Companion payload has no computed entry for the answered step")
+  ok(String(payload.nextActions[0]?.id) === "cl-1", "Companion's headline id is the real confirm_lease row")
+  ok(payload.lead.lastAction?.title === "Application Approved", "Last Action still reads 'Application Approved'")
+
+  // Agenda: the lead queues on the successor's due time, not the answered step's.
+  const agendaPrimary = rankLeadActions(approvedLead, [completedCheck, openConfirmLease] as any, getNextAction(approvedLead)).primary
+  ok(agendaPrimary.dueAt === openConfirmLease.due_at, "Agenda queues the lead on Confirm Lease's due time", String(agendaPrimary.dueAt))
 }
 
 console.log(`\n${fail === 0 ? "ALL PASS ✅" : "FAILURES ❌"}  (${pass} passed, ${fail} failed)`)

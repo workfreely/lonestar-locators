@@ -13,7 +13,7 @@ import VideoLightbox from "@/components/crm/social/VideoLightbox"
 import { computeOverlayLayout, type OverlayLayout } from "@/lib/social/overlaySpec"
 import { OVERLAY_TEMPLATES, OVERLAY_TEMPLATE_LABEL, DEFAULT_OVERLAY_TEMPLATE } from "@/lib/social/composePost"
 import { PROPERTY_TYPES } from "@/lib/social/propertyTypes"
-import { inferFromFilename, detectMarket, suggestArea } from "@/lib/social/filenameInference"
+import { inferFromFilename, suggestArea, marketAfterMatch } from "@/lib/social/filenameInference"
 import { resolvePropertyMatch } from "@/lib/social/resolveProperty"
 import BulkReview from "@/components/crm/social/BulkReview"
 import PropertySearchField from "@/components/crm/social/PropertySearchField"
@@ -61,6 +61,14 @@ type Item = {
   tags: string[]
   notes: string | null
   placeId: string | null
+  /** social_content.available_to_agents, inverted by the API: true = mine only. */
+  personal: boolean
+  /** social_content.personal_agent_user_id. Null on a Personal video means what it always has:
+   *  MINE. A uuid means the video is reserved for that person's accounts instead. */
+  personalAgentUserId: string | null
+  /** social_content.debut_for_agent_user_id — the one video that must publish first on that
+   *  person's accounts. Null for everything else, which is almost everything. */
+  debutForAgentUserId: string | null
   createdAt: string
   /** social_content.duration_s — null for anything uploaded before it was captured. */
   durationSeconds: number | null
@@ -160,6 +168,15 @@ type BatchMeta = {
   overlayMode: "generate" | "existing"
   /** Per-SOURCE meaning of Starting At — same field the Post Editor sets, captured at intake. */
   priceLabelMode: PriceLabelMode
+  /**
+   * Has the operator chosen the market THEMSELVES?
+   *
+   * Everything else in this object is a suggestion that a later, better suggestion may refine.
+   * The market is the one field where a matched property's verified city now outranks what the
+   * filename guessed — so the form needs to know the difference between "nobody has said" and
+   * "the operator picked this", and only the first may be overwritten.
+   */
+  marketTouched: boolean
 }
 
 const SORTS = ["Newest", "Oldest", "Property", "Market"] as const
@@ -573,7 +590,7 @@ export default function SocialAutopilotClient() {
   const fileRef = useRef<HTMLInputElement>(null)
   const [pendingFiles, setPendingFiles] = useState<File[] | null>(null) // 1-file quick setup
   const [bulkFiles, setBulkFiles] = useState<File[] | null>(null) // 2+ files → Bulk Review
-  const [batch, setBatch] = useState<BatchMeta>({ market: "", areaNeighborhood: "", propertyName: "", propertyType: "", placeId: null, matched: false, special: "", budgetRange: "", amenities: "", notes: "", overlayMode: "generate", priceLabelMode: "starting_at" })
+  const [batch, setBatch] = useState<BatchMeta>({ market: "", areaNeighborhood: "", propertyName: "", propertyType: "", placeId: null, matched: false, special: "", budgetRange: "", amenities: "", notes: "", overlayMode: "generate", priceLabelMode: "starting_at", marketTouched: false })
   const [uploads, setUploads] = useState<UploadFile[] | null>(null) // active/finished progress list
   const [uploadingBatch, setUploadingBatch] = useState(false)
 
@@ -583,7 +600,7 @@ export default function SocialAutopilotClient() {
   // modal's destructive action is pressed.
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
-  const [bulkKind, setBulkKind] = useState<null | "market" | "property">(null)
+  const [bulkKind, setBulkKind] = useState<null | "market" | "property" | "personal">(null)
   const [bulkValue, setBulkValue] = useState("")
   const [bulkPlaceId, setBulkPlaceId] = useState<string | null>(null) // canonical id when a match is picked
   const [bulkMatched, setBulkMatched] = useState(false)
@@ -610,10 +627,13 @@ export default function SocialAutopilotClient() {
   // reusable history (what went out, with which template and footage), so hiding them once live
   // would throw away the thing that makes this a library rather than a queue.
   const [renderedPosts, setRenderedPosts] = useState<RenderedPost[]>([])
-  const [tab, setTab] = useState<"working" | "rendered">("working")
+  const [tab, setTab] = useState<"working" | "personal" | "rendered">("working")
   // Per-source lane facts, so Working can drop a property whose every creative is finished.
   const [sourceLane, setSourceLane] = useState<Record<string, DraftFacts[]>>({})
   const [editMenuFor, setEditMenuFor] = useState<string | null>(null) // source id whose picker is open
+  /** Who a video can be reserved for. Empty until the ownership migration is applied, which is
+   *  what hides the picker rather than showing a control whose saves would fail. */
+  const [agents, setAgents] = useState<{ id: string; name: string; instagram: number; tiktok: number }[]>([])
 
   const load = useCallback(async () => {
     setError(null)
@@ -624,8 +644,15 @@ export default function SocialAutopilotClient() {
         setItems([])
         return
       }
-      const json = (await res.json()) as { items?: Item[] }
+      const json = (await res.json()) as {
+        items?: Item[]
+        agents?: { id: string; name: string; instagram: number; tiktok: number }[]
+        ownershipReadable?: boolean
+      }
       setItems(Array.isArray(json.items) ? json.items : [])
+      // The API says whether the ownership columns were readable. An empty roster is the signal
+      // to keep the new controls hidden — a picker that cannot save is worse than no picker.
+      setAgents(json.ownershipReadable && Array.isArray(json.agents) ? json.agents : [])
     } catch {
       setError("Couldn't load the library.")
       setItems([])
@@ -843,8 +870,28 @@ export default function SocialAutopilotClient() {
   // because a market chip is still applied from the other tab.
   const workingCount = workingCards.filter((c) => !c.demo).length
 
+  /**
+   * PERSONAL — a VIEW of the same sources, never a second library.
+   *
+   * Built from allCards, not from workingCards, for two reasons. A Personal video that has been
+   * rendered and approved has left Working, and it would silently vanish from a count the
+   * checkbox itself produced. And the tab answers "which videos are mine only?", a question about
+   * the whole library, not about what is mid-edit.
+   *
+   * Nothing is filtered OUT of Working or Rendered by this: a Personal video appears here AND
+   * wherever it already appeared, because the publishing path never consults the tab — it reads
+   * available_to_agents, and for the owner's own connections that value changes nothing.
+   *
+   * Derived from `items`, which setPersonal updates on each click, so the count moves with the
+   * checkbox without a reload.
+   */
+  const personalCards = useMemo(
+    () => allCards.filter((c) => !c.demo && c.raw?.personal === true),
+    [allCards],
+  )
+
   const cards = useMemo(() => {
-    let list = tab === "rendered" ? renderedCards : workingCards
+    let list = tab === "rendered" ? renderedCards : tab === "personal" ? personalCards : workingCards
     if (market !== "All") list = list.filter((c) => c.marketLabel === market)
     const q = search.trim().toLowerCase()
     if (q) list = list.filter((c) => [c.displayName, c.propertyName, c.originalFilename].some((v) => (v ?? "").toLowerCase().includes(q)))
@@ -854,7 +901,7 @@ export default function SocialAutopilotClient() {
     else if (sort === "Property") sorted.sort((a, b) => (a.propertyName ?? "").localeCompare(b.propertyName ?? ""))
     else if (sort === "Market") sorted.sort((a, b) => a.marketLabel.localeCompare(b.marketLabel))
     return sorted
-  }, [workingCards, renderedCards, tab, market, search, sort])
+  }, [workingCards, personalCards, renderedCards, tab, market, search, sort])
 
   // Visible REAL ids (demo never counts toward selection).
   const visibleRealIds = useMemo(() => cards.filter((c) => !c.demo && c.raw).map((c) => c.raw!.id), [cards])
@@ -883,6 +930,95 @@ export default function SocialAutopilotClient() {
   const selectAllVisible = () => setSelected(new Set(visibleRealIds))
   const clearSelection = () => setSelected(new Set())
 
+  /**
+   * ONE video's Personal switch, saved on click.
+   *
+   * The row is corrected locally rather than reloading the library: a reload re-signs every
+   * thumbnail in the grid, which is a great deal of work to confirm one checkbox. A failed save
+   * puts the previous value back and says so, so the box never shows a state the server refused.
+   */
+  const setPersonal = useCallback(async (id: string, personal: boolean) => {
+    setItems((prev) => prev?.map((it) => (it.id === id ? { ...it, personal } : it)) ?? prev)
+    setError(null)
+    try {
+      const res = await fetch(`/api/admin/social-autopilot/content/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        // Un-checking Personal CLEARS the owner: a video shared with every agent cannot also be
+        // reserved for one of them, and leaving the column set would create exactly that pair.
+        // Sent only when there is a roster — i.e. only when the column exists — so a call before
+        // the migration is byte-identical to the one this route has always received.
+        body: JSON.stringify(personal || agents.length === 0 ? { personal } : { personal, personalAgentUserId: null }),
+      })
+      if (!res.ok) throw new Error("save_failed")
+    } catch {
+      setItems((prev) => prev?.map((it) => (it.id === id ? { ...it, personal: !personal } : it)) ?? prev)
+      setError("Couldn't save that change.")
+    }
+  }, [agents.length])
+
+  /**
+   * WHOSE personal video this is, saved on change.
+   *
+   * Null is "mine", which is what a Personal video with no owner has always meant — so choosing it
+   * returns the row to today's exact behaviour rather than to a third, new state.
+   *
+   * `personal: true` travels with it deliberately: a video reserved for somebody cannot also be
+   * shared with every agent, and sending both in one call means the server never has to infer one
+   * from the other. Clearing the owner leaves Personal checked; un-checking Personal is the
+   * separate action below, which clears the owner.
+   */
+  const setPersonalOwner = useCallback(async (id: string, agentId: string | null) => {
+    const prevRow = (prev: Item[] | null) => prev?.find((it) => it.id === id) ?? null
+    let previous: string | null = null
+    setItems((prev) => {
+      previous = prevRow(prev)?.personalAgentUserId ?? null
+      return prev?.map((it) => (it.id === id ? { ...it, personal: true, personalAgentUserId: agentId } : it)) ?? prev
+    })
+    setError(null)
+    try {
+      const res = await fetch(`/api/admin/social-autopilot/content/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ personal: true, personalAgentUserId: agentId }),
+      })
+      if (!res.ok) throw new Error("save_failed")
+    } catch {
+      setItems((prev) => prev?.map((it) => (it.id === id ? { ...it, personalAgentUserId: previous } : it)) ?? prev)
+      setError("Couldn't save who that video belongs to.")
+    }
+  }, [])
+
+  /**
+   * DESIGNATE (or clear) this video as the first that must publish on that person's accounts.
+   *
+   * While it is set, that person's destinations are narrowed to this video and nothing else may
+   * publish there — so clearing it is also the operator's only override when one platform fails
+   * and they decide to proceed anyway.
+   */
+  const setDebut = useCallback(async (id: string, agentId: string | null) => {
+    let previous: string | null = null
+    setItems((prev) => {
+      previous = (prev?.find((it) => it.id === id)?.debutForAgentUserId) ?? null
+      return prev?.map((it) => (it.id === id ? { ...it, debutForAgentUserId: agentId } : it)) ?? prev
+    })
+    setError(null)
+    try {
+      const res = await fetch(`/api/admin/social-autopilot/content/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ debutForAgentUserId: agentId }),
+      })
+      if (!res.ok) {
+        const j = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(j.error ?? "save_failed")
+      }
+    } catch (e) {
+      setItems((prev) => prev?.map((it) => (it.id === id ? { ...it, debutForAgentUserId: previous } : it)) ?? prev)
+      setError(e instanceof Error && e.message !== "save_failed" ? e.message : "Couldn't save the first-video setting.")
+    }
+  }, [])
+
   // ---- Upload ----------------------------------------------------------------
   const pickFiles = () => {
     setError(null)
@@ -900,7 +1036,7 @@ export default function SocialAutopilotClient() {
       setPendingFiles(files)
       // A UUID/hash/export filename is not a property name — leave the field blank so the
       // property search is usable immediately. Market/type inference is unaffected.
-      setBatch({ market: inf.market ?? "", areaNeighborhood: "", propertyName: propertyNamePrefill(inf.propertyName), propertyType: inf.propertyType ?? "", placeId: null, matched: false, special: "", budgetRange: "", amenities: "", notes: "", overlayMode: "generate", priceLabelMode: "starting_at" })
+      setBatch({ market: inf.market ?? "", areaNeighborhood: "", propertyName: propertyNamePrefill(inf.propertyName), propertyType: inf.propertyType ?? "", placeId: null, matched: false, special: "", budgetRange: "", amenities: "", notes: "", overlayMode: "generate", priceLabelMode: "starting_at", marketTouched: false })
       // Auto-resolve the inferred name against the read-only property search. A single clear
       // in-market match auto-fills the canonical name + place_id (+ area from its address);
       // anything ambiguous is left as inferred text for the operator to confirm. Guarded so a
@@ -912,7 +1048,9 @@ export default function SocialAutopilotClient() {
           if (!r.match) return
           setBatch((b) => {
             if (b.matched || b.propertyName !== seed) return b
-            const market = b.market || detectMarket(r.match!.address ?? "") || ""
+            // The matched property's VERIFIED city outranks the filename's guess — "Ashton on
+            // West Dallas" is in Houston — but never outranks a market the operator chose.
+            const market = marketAfterMatch({ current: b.market, locked: b.marketTouched, address: r.match!.address })
             return { ...b, propertyName: r.match!.name, placeId: r.match!.placeId, matched: true, market, areaNeighborhood: b.areaNeighborhood || suggestArea(r.match!.address, market) }
           })
         })
@@ -1104,7 +1242,7 @@ export default function SocialAutopilotClient() {
   const uploadErrCount = uploads?.filter((u) => u.status === "error").length ?? 0
 
   // ---- Bulk ------------------------------------------------------------------
-  const openBulk = (kind: "market" | "property") => {
+  const openBulk = (kind: "market" | "property" | "personal") => {
     setBulkKind(kind)
     setBulkValue("")
     setBulkPlaceId(null)
@@ -1120,6 +1258,9 @@ export default function SocialAutopilotClient() {
     try {
       const body: Record<string, unknown> = { ids }
       if (bulkKind === "market") body.market = bulkValue || null
+      // A BOOLEAN, decided from an explicit choice. The modal cannot be applied with no choice
+      // made, so "shared" is never the default meaning of an untouched control.
+      else if (bulkKind === "personal") body.personal = bulkValue === "personal"
       else { body.propertyName = bulkValue || null; body.placeId = bulkMatched ? bulkPlaceId : null }
       const res = await fetch("/api/admin/social-autopilot/content/bulk", {
         method: "POST",
@@ -1224,14 +1365,24 @@ export default function SocialAutopilotClient() {
         })
       let res = await send()
       if (res.status === 409) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string; detail?: string; counts?: { posts: number; published: number } }
+        const j = (await res.json().catch(() => ({}))) as {
+          error?: string; detail?: string
+          counts?: { posts: number; published: number; blocking?: number; drafts?: number }
+        }
         if (j.error === "source_has_dependents") {
-          // HARD STOP. Dependent posts are never cascaded away, with or without a token.
+          // HARD STOP, unchanged: a published, approved or rendered post is never removed with its
+          // source, with or without a token.
           setError(j.detail ?? "This source video is still used by posts.")
           return
         }
-        // Dependent-free, but protected by default — ask once more, naming what is at stake.
-        if (!confirm("This original video has no posts, but originals are protected by default.\n\nPermanently delete the master file?")) return
+        // Protected by default — ask once more, naming exactly what goes. The draft count comes
+        // from the server rather than being assumed here, so the sentence cannot claim "no posts"
+        // about a source that has drafts (which is what it used to say).
+        const drafts = j.counts?.drafts ?? 0
+        const what = drafts > 0
+          ? `This original video has ${drafts} unpublished draft${drafts === 1 ? "" : "s"}, which will be removed with it.`
+          : "This original video has no posts, but originals are protected by default."
+        if (!confirm(`${what}\n\nPermanently delete the master file?`)) return
         res = await send("delete-source-video")
       }
       if (!res.ok) { setError("Couldn't delete."); return }
@@ -1332,13 +1483,16 @@ export default function SocialAutopilotClient() {
           "SAMPLE DATA" pill was removed — sample state is still obvious from the per-card
           "Sample" markers on the demo fixtures. */}
       {/* mb-6 (24px) gives extra breathing room before the card grid vs. the tighter mb-3 rows. */}
-      {/* WORKING vs RENDERED / READY.
+      {/* WORKING vs PERSONAL vs RENDERED / READY.
           Its own row above the existing controls, so Search / Market / Sort / Upload keep their
-          current positions exactly. Both tabs feed the SAME card grid below — the tab only picks
-          which array is rendered, so the two can never look like different libraries. */}
+          current positions exactly. All three tabs feed the SAME card grid below — the tab only
+          picks which array is rendered, so they can never look like different libraries. Personal
+          overlaps Working on purpose: it is a filter over the same sources, not a queue of its
+          own, and nothing downstream of the grid knows which tab is open. */}
       <div className="mb-3 flex items-center gap-1.5 flex-wrap" role="tablist" aria-label="Library view">
         {([
           ["working", "Working", workingCount, "Drafts, unrendered, rendering and render errors"],
+          ["personal", "Personal", personalCards.length, "Marked Personal. Still in Working — yours publish on your own accounts, and one assigned to somebody publishes only on theirs"],
           ["rendered", "Rendered / Ready", renderedCards.length, "Finished videos — ready, scheduled and published"],
         ] as const).map(([id, label, count, hint]) => (
           <button
@@ -1405,6 +1559,7 @@ export default function SocialAutopilotClient() {
           <span className="text-[12.5px] font-bold text-[var(--crm-text-primary)]">{selected.size} selected</span>
           <button type="button" className={btn} onClick={() => openBulk("market")}>Change Market</button>
           <button type="button" className={btn} onClick={() => openBulk("property")}>Change Property</button>
+          <button type="button" className={btn} onClick={() => openBulk("personal")}>Personal / Shared</button>
           {/* Opens the confirmation modal only — never deletes on this click. */}
           <button type="button" className={dangerGhostBtn} onClick={() => setConfirmDelete(true)}>Delete Selected</button>
           {!allVisibleSelected && (
@@ -1485,6 +1640,71 @@ export default function SocialAutopilotClient() {
                     {c.propertyName || <span className="text-[var(--crm-text-muted)]">No property</span>}
                     {c.marketLabel ? ` · ${c.marketLabel}` : ""}
                   </div>
+                  {/* PERSONAL. Checked means this video stays in my account and reaches no agent.
+                      It changes nothing about my own publishing — see the hold decision in
+                      lib/social/publishHold.ts, which only consults availability for AGENT posts. */}
+                  {c.raw && (
+                    <label className="mt-1.5 flex items-center gap-1.5 cursor-pointer select-none" title="Keep this video in my account only">
+                      <input
+                        type="checkbox"
+                        className="h-3.5 w-3.5 accent-[var(--crm-text-primary)] cursor-pointer"
+                        checked={c.raw.personal}
+                        onChange={(e) => void setPersonal(c.raw!.id, e.target.checked)}
+                      />
+                      <span className="text-[11px] font-semibold text-[var(--crm-text-secondary)]">Personal Video</span>
+                    </label>
+                  )}
+                  {/* WHOSE personal video — shown only when Personal is checked AND there is
+                      somebody to assign to. Three states, in one control the operator already
+                      understands: unchecked above is general apartment content, checked with
+                      "Only me" is exactly what the checkbox has always meant, and checked with a
+                      name reserves the video for that person's accounts in both directions.
+
+                      Hidden entirely when the roster is empty, which is also how it behaves
+                      before the ownership migration — a picker whose saves would fail is worse
+                      than no picker. So nothing about the operator's existing library changes
+                      appearance until he has an agent with connected destinations. */}
+                  {c.raw?.personal && agents.length > 0 && (
+                    <div className="mt-1.5 flex flex-col gap-1.5 pl-5">
+                      <label className="flex items-center gap-1.5">
+                        <span className="text-[10.5px] text-[var(--crm-text-muted)]">Belongs to</span>
+                        <select
+                          className="text-[11px] font-semibold rounded-md border border-[var(--crm-border)] bg-[var(--crm-panel)] px-1.5 py-0.5 text-[var(--crm-text-primary)]"
+                          value={c.raw.personalAgentUserId ?? ""}
+                          onChange={(e) => void setPersonalOwner(c.raw!.id, e.target.value || null)}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <option value="">Only me</option>
+                          {/* First name, the same idiom the Accounts page uses for "+ Add
+                              Lisette's Instagram". The full name is on the owner band above the
+                              cards, so repeating it in a two-item picker read as a form to fill
+                              rather than a choice between two people. */}
+                          {agents.map((a) => (
+                            <option key={a.id} value={a.id}>{a.name.split(" ")[0] || a.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {/* FIRST VIDEO. Only offered once the video belongs to somebody, because
+                          that is the only case this has been built for: while it is set, that
+                          person's destinations publish nothing else. Clearing it is also the
+                          operator's override if one platform stays broken. */}
+                      {c.raw.personalAgentUserId && (
+                        <label className="flex items-center gap-1.5 cursor-pointer select-none"
+                          title="Nothing else publishes on their accounts until this video has gone out on all of them">
+                          <input
+                            type="checkbox"
+                            className="h-3.5 w-3.5 accent-[var(--crm-text-primary)] cursor-pointer"
+                            checked={c.raw.debutForAgentUserId === c.raw.personalAgentUserId}
+                            onChange={(e) => void setDebut(c.raw!.id, e.target.checked ? c.raw!.personalAgentUserId : null)}
+                            onClick={(ev) => ev.stopPropagation()}
+                          />
+                          <span className="text-[11px] font-semibold text-[var(--crm-text-secondary)]">
+                            Publish this first
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  )}
                   {/* RENDERED/READY footer. Same card shell, same typography, same button class as
                       the Working footer below — only the labels and the destination differ. */}
                   {c.post && (
@@ -1601,13 +1821,16 @@ export default function SocialAutopilotClient() {
                   inputClassName={`${inputCls} mt-1`}
                   placeholder="Search existing property or type…"
                   onChange={(v) => setBatch((b) => ({ ...b, propertyName: v, matched: false, placeId: null }))}
-                  onMatch={(m) => setBatch((b) => { const market = b.market || detectMarket(m.address ?? "") || ""; return { ...b, propertyName: m.name, placeId: m.placeId, matched: true, market, areaNeighborhood: b.areaNeighborhood || suggestArea(m.address, market) } })}
+                  onMatch={(m) => setBatch((b) => {
+                    const market = marketAfterMatch({ current: b.market, locked: b.marketTouched, address: m.address })
+                    return { ...b, propertyName: m.name, placeId: m.placeId, matched: true, market, areaNeighborhood: b.areaNeighborhood || suggestArea(m.address, market) }
+                  })}
                   onClearMatch={() => setBatch((b) => ({ ...b, matched: false, placeId: null }))}
                 />
               </label>
               <label className="block">
                 <span className={fieldLabel}>City / Market <span className="text-[var(--crm-text-primary)]">*</span></span>
-                <select className={`${inputCls} mt-1`} value={batch.market} onChange={(e) => setBatch((b) => ({ ...b, market: e.target.value }))}>
+                <select className={`${inputCls} mt-1`} value={batch.market} onChange={(e) => setBatch((b) => ({ ...b, market: e.target.value, marketTouched: true }))}>
                   <option value="">Select market…</option>
                   {SOCIAL_MARKETS.map((m) => (
                     <option key={m} value={m}>{m}</option>
@@ -1725,9 +1948,20 @@ export default function SocialAutopilotClient() {
       {bulkKind && (
         <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4" onClick={() => !bulkBusy && setBulkKind(null)}>
           <div className="w-full max-w-sm rounded-2xl border border-[var(--crm-border)] bg-[var(--crm-panel)] p-4" onClick={(e) => e.stopPropagation()}>
-            <div className="text-[15px] font-bold text-[var(--crm-text-primary)]">{bulkKind === "market" ? "Change Market" : "Change Property"}</div>
-            <div className="text-[11.5px] text-[var(--crm-text-muted)] mt-0.5 mb-3">Applies to {selected.size} selected {selected.size === 1 ? "video" : "videos"}. System-generated names refresh; names you customized stay. Storage and original filenames are untouched.</div>
-            {bulkKind === "market" ? (
+            <div className="text-[15px] font-bold text-[var(--crm-text-primary)]">{bulkKind === "market" ? "Change Market" : bulkKind === "property" ? "Change Property" : "Personal Video"}</div>
+            <div className="text-[11.5px] text-[var(--crm-text-muted)] mt-0.5 mb-3">
+              Applies to {selected.size} selected {selected.size === 1 ? "video" : "videos"}.{" "}
+              {bulkKind === "personal"
+                ? "Nothing is renamed, rescheduled or published by this change, and your own automatic posting is unaffected either way."
+                : "System-generated names refresh; names you customized stay. Storage and original filenames are untouched."}
+            </div>
+            {bulkKind === "personal" ? (
+              <select className={inputCls} value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
+                <option value="">Choose…</option>
+                <option value="personal">Personal Video</option>
+                <option value="shared">Shared with eligible agents</option>
+              </select>
+            ) : bulkKind === "market" ? (
               <select className={inputCls} value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
                 <option value="">Select market…</option>
                 {SOCIAL_MARKETS.map((m) => (
@@ -1750,7 +1984,7 @@ export default function SocialAutopilotClient() {
               </>
             )}
             <div className="flex gap-2 mt-4">
-              <button type="button" className={primaryBtn} disabled={bulkBusy || (bulkKind === "market" ? !bulkValue : !bulkValue.trim())} onClick={() => void applyBulk()}>
+              <button type="button" className={primaryBtn} disabled={bulkBusy || (bulkKind === "property" ? !bulkValue.trim() : !bulkValue)} onClick={() => void applyBulk()}>
                 {bulkBusy ? "Applying…" : "Apply"}
               </button>
               <button type="button" className={btn} disabled={bulkBusy} onClick={() => setBulkKind(null)}>Cancel</button>
@@ -1768,7 +2002,7 @@ export default function SocialAutopilotClient() {
               Delete {selected.size} selected {selected.size === 1 ? "video" : "videos"}?
             </div>
             <div className="text-[11.5px] text-[var(--crm-text-muted)] mt-0.5 mb-3">
-              This permanently removes the <strong className="font-semibold text-[var(--crm-text-primary)]">original uploaded videos</strong> — the masters every Reel is built from. Any source still used by a post is protected and will be skipped, with its posts left untouched.
+              This permanently removes the <strong className="font-semibold text-[var(--crm-text-primary)]">original uploaded videos</strong> — the masters every Reel is built from. Unpublished drafts are removed with their source. Any source used by a published, approved or rendered post is protected and will be skipped, with those posts left untouched.
             </div>
             <div className="flex gap-2 mt-4">
               <button type="button" className={btn} disabled={deleteBusy} onClick={() => setConfirmDelete(false)}>Cancel</button>

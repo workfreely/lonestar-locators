@@ -96,14 +96,23 @@ console.log("\n=== 4. DUPLICATE SAFETY — TWO CLAIMS, BOTH CONDITIONAL ===")
   // A stranded row with no publish id is NOT retried — that is how a duplicate would be born.
   ok("a claimed row with no publish id is failed, never re-posted",
     /claimed for TikTok init but no publish_id recorded/.test(WORKER))
+  // Same claim, and now a stronger one: the status is fetched with THAT ROW'S OWN destination
+  // token. A publish_id belongs to the account that created it, so asking with another account's
+  // token would report nothing or a stranger's post — which is why the worker no longer holds one
+  // token for the whole run.
   ok("a row WITH a publish id is observed via status fetch, never re-posted",
-    /fetchTikTokPostStatus\(token\.accessToken, String\(r\.external_post_id\)\)/.test(WORKER))
+    /fetchTikTokPostStatus\(rowTok\.accessToken, String\(r\.external_post_id\)\)/.test(WORKER))
 }
 
 console.log("\n=== 5. ONLY EXISTING COLUMNS — NO MIGRATION IS REQUIRED ===")
 {
+  // published_render_version is as pre-existing as the rest — the native Instagram worker has
+  // written it since it was added. This worker started writing it on 25 Nov 2026, so that a
+  // published TikTok row records WHICH render went out; before that the column was null on every
+  // TikTok and Buffer publish and the question could only be answered from storage mtimes.
+  // No migration: the column already exists. (markPublished)
   const EXISTING = ["status", "external_post_id", "publish_attempted_at", "media_publish_claimed_at",
-    "published_at", "error_message", "updated_at"]
+    "published_at", "published_render_version", "error_message", "updated_at"]
   const written = [...WORKER.matchAll(/\.update\(\{([^}]*)\}/g)]
     .flatMap((m) => [...m[1].matchAll(/(\w+):/g)].map((x) => x[1]))
   const unknown = [...new Set(written)].filter((c) => !EXISTING.includes(c))
@@ -174,8 +183,44 @@ console.log("\n=== 8. THE UNRESOLVED REQUIREMENT IS RECORDED, NOT BYPASSED ===")
   ok("…including that no decision means no post", /NO DECISION, NO POST/.test(RAW_WORKER))
   ok("…and that a stale decision stops rather than degrades", /STALE DECISIONS STOP, THEY DO NOT DEGRADE/.test(RAW_WORKER))
   ok("the disclosure sent is the creator's saved choice", /saved\.disclosure !== "none"/.test(WORKER))
-  ok("the worker is not wired into vercel.json",
-    !readFileSync(join(process.cwd(), "vercel.json"), "utf8").includes("social-tiktok-publish"))
+  // THE WORKER IS NOW SCHEDULED, and the assertion is inverted deliberately. It previously
+  // asserted the ABSENCE of a cron entry as the thing keeping TikTok inert — but that was never
+  // what kept it inert, and leaning on it meant the schedule could not be added without this
+  // suite objecting. What actually holds the worker is GATE 2, which returns before any read or
+  // write while SOCIAL_TIKTOK_AUTOPUBLISH_ENABLED is not "true". A scheduled run with that flag
+  // unset costs one request and changes nothing.
+  //
+  // So the schedule is asserted, AND the gate that makes the schedule safe is asserted with it —
+  // the second is the one that matters, and it must never be removed on the grounds that the
+  // first exists.
+  const VERCEL = readFileSync(join(process.cwd(), "vercel.json"), "utf8")
+  ok("the worker IS wired into vercel.json", VERCEL.includes("social-tiktok-publish"))
+  ok("…on the same */5 cadence as the Instagram publisher", (() => {
+    const crons = (JSON.parse(VERCEL) as { crons?: { path: string; schedule: string }[] }).crons ?? []
+    const tt = crons.find((c) => c.path.endsWith("social-tiktok-publish"))
+    const ig = crons.find((c) => c.path.endsWith("social-instagram-publish"))
+    return !!tt && !!ig && tt.schedule === ig.schedule && tt.schedule === "*/5 * * * *"
+  })())
+  ok("…and GATE 2 still returns before any read or write when the flag is unset", (() => {
+    // The first USE of supabaseAdmin, not the first mention: comparing against indexOf found the
+    // import line at the top of the file and reported FAIL on a worker whose gate is correctly
+    // placed. Import lines are excluded before measuring.
+    const lines = RAW_WORKER.split("\n")
+    let offset = 0
+    let firstUse = -1
+    for (const line of lines) {
+      if (!line.trimStart().startsWith("import") && line.includes("supabaseAdmin")) {
+        firstUse = offset + line.indexOf("supabaseAdmin")
+        break
+      }
+      offset += line.length + 1
+    }
+    const gateAt = RAW_WORKER.indexOf("if (!tiktokAutopublishEnabled())")
+    return (
+      /if \(!tiktokAutopublishEnabled\(\)\) \{[\s\S]{0,400}?inert: true/.test(RAW_WORKER)
+      && gateAt > 0 && firstUse > 0 && gateAt < firstUse
+    )
+  })())
 }
 
 console.log(fail === 0 ? `\nALL PASS ✅ (${pass} passed, ${fail} failed)\n` : `\n${pass} passed, ${fail} failed\n`)

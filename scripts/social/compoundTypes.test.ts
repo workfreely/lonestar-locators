@@ -186,19 +186,19 @@ for (const t of COMPOUND_TYPES) {
   // the whole phrase, case-insensitively) — no per-sentence hard-coding.
   ok('T12 uses "an" before Industrial-Style', buildTemplateHeadline("trade_up", s).includes("an industrial-style loft"))
   ok('T12 uses "a" before Split-Level', buildTemplateHeadline("trade_up", meta("San Antonio", "Split-Level Loft", null)).includes("a split-level loft"))
-  ok("T14 lowercases the WHOLE compound phrase", buildTemplateHeadline("real_living", s) === "This is what real industrial-style loft living looks like")
-  ok("T3 lowercases the whole compound phrase after \"new\"", buildTemplateHeadline("your_sign", s) === "Your sign to get that new industrial-style loft")
-  ok("T5 lowercases the whole compound phrase", buildTemplateHeadline("next_property", s) === "What your next industrial-style loft could look like")
+  ok("T14 keeps the WHOLE compound phrase lowercase in the approved wording", buildTemplateHeadline("real_living", s) === "Real industrial-style loft living")
+  ok("T3 keeps the whole compound phrase lowercase after the article", buildTemplateHeadline("your_sign", s) === "Your sign to get an industrial-style loft")
+  ok("T5 lowercases the whole compound phrase", buildTemplateHeadline("next_property", s) === "Your next industrial-style loft")
   // SENTENCE case mid-sentence, not the dropdown's title case: the qualifier is a descriptive
   // adjective here, not a proper noun.
-  ok("T11 sentence-cases the compound subject", buildTemplateHeadline("hits_different", s) === "Industrial-style lofts just hit different")
-  ok("T11 sentence-cases Split-Level too", buildTemplateHeadline("hits_different", meta("San Antonio", "Split-Level Townhome", null)) === "Split-level townhomes just hit different")
+  ok("T11 lowercases the compound subject after the plural article", buildTemplateHeadline("hits_different", s) === "These industrial-style lofts hit different")
+  ok("T11 lowercases Split-Level too", buildTemplateHeadline("hits_different", meta("San Antonio", "Split-Level Townhome", null)) === "These split-level townhomes hit different")
   // ...but NON-compound types keep their existing title-cased copy exactly.
   // SENTENCE case now applies to EVERY type, not just the compounds — this is a sentence subject,
   // not the dropdown label.
-  ok("T11 sentence-cases multi-word NON-compound types too", buildTemplateHeadline("hits_different", meta("San Antonio", "Rental Home", null)) === "Rental homes just hit different")
-  ok("T11 sentence-cases hyphenated NON-compound types too", buildTemplateHeadline("hits_different", meta("San Antonio", "High-Rise", null)) === "High-rises just hit different")
-  ok("T11 leaves single-word NON-compound types unchanged", buildTemplateHeadline("hits_different", meta("San Antonio", "Townhome", null)) === "Townhomes just hit different")
+  ok("T11 lowercases multi-word NON-compound types too", buildTemplateHeadline("hits_different", meta("San Antonio", "Rental Home", null)) === "These rental homes hit different")
+  ok("T11 lowercases hyphenated NON-compound types too", buildTemplateHeadline("hits_different", meta("San Antonio", "High-Rise", null)) === "These high-rises hit different")
+  ok("T11 lowercases single-word NON-compound types too", buildTemplateHeadline("hits_different", meta("San Antonio", "Townhome", null)) === "These townhomes hit different")
   ok("T1 hero headline is {CITY} {QUALIFIER} {PLURAL}", buildTemplateHeadline("market_type", s) === "SAN ANTONIO INDUSTRIAL-STYLE LOFTS")
 }
 

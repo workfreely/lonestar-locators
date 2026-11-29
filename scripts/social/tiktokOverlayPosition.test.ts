@@ -54,7 +54,20 @@ const canon = (v: unknown): string =>
       ? Object.fromEntries(Object.entries(val as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
       : val)
 
-console.log("1. INSTAGRAM IS BYTE-FOR-BYTE FROZEN (snapshot from commit acafc4d, pre-change):")
+// ── SNAPSHOT RE-BASELINED 25 Nov 2026, with the approved overlay wording ───────────────────
+// The snapshot records the TEXT as well as the geometry, so the eleven approved revisions move
+// it by definition. 20 of the 68 entries changed; 12 are wording and size only, and the other 8
+// are a changed topPx on four center-anchored templates — trade_up, real_living, pov_couple and
+// pov_regular_shmegular. Those four moved because a centred block re-centres when its content
+// gets shorter: no spacing rule, anchor or margin was touched, and the two top-anchored families
+// did not move at all (Instagram's 427 is still asserted below, unchanged).
+//
+// The headline-to-detail GAP on those four does change as a result (trade_up 46->55px,
+// pov_regular_shmegular 47->55, pov_couple 50->54, real_living 54->55), because the gap is
+// derived from the headline's font size and the shorter copy now reaches the 38px cap. 55px is
+// those templates' own standard gap at 38px, not a new rule — but it IS a change, it is REPORTED
+// rather than absorbed, and none of the four is in tonight's publishing set.
+console.log("1. INSTAGRAM GEOMETRY IS FROZEN (snapshot re-baselined for the approved wording):")
 {
   const frozen = JSON.parse(readFileSync(path.join(process.cwd(), "scripts/social/tiktokOverlayPosition.frozen.json"), "utf8")) as Record<string, unknown>
   let drift = 0

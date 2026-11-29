@@ -22,7 +22,8 @@ function ok(name: string, cond: boolean, detail = "") {
 
 const NEW = "pov_regular_shmegular" as OverlayTemplate
 const BASE = "pov_couple" as OverlayTemplate
-const HEADLINE = "POV: You ditched your regular shmegular apartment"
+// APPROVED 25 Nov 2026 — overlay wording only, and the approved spelling has the c.
+const HEADLINE = "Say goodbye to regular schmegular"
 const src = (mode: unknown = "starting_at", budgetRange: string | null = "1450") =>
   ({ market: "Dallas", propertyType: "Apartment", budgetRange, priceLabelMode: mode, special: null, amenities: null }) as never
 
@@ -41,8 +42,13 @@ const REGISTRY_BEFORE_T33 = [
 ok("every pre-existing id is at its exact former index",
   REGISTRY_BEFORE_T33.every((id, i) => OVERLAY_TEMPLATES[i] === id),
   REGISTRY_BEFORE_T33.find((id, i) => OVERLAY_TEMPLATES[i] !== id))
-ok("the new id is APPENDED, not inserted", OVERLAY_TEMPLATES[OVERLAY_TEMPLATES.length - 1] === NEW)
-ok("the registry grew by exactly one", OVERLAY_TEMPLATES.length === REGISTRY_BEFORE_T33.length + 1,
+// Pinned to T33's OWN append position rather than "last", so a later release appending T34 cannot
+// make this read as a failure while the claim it encodes — T33 was appended, nothing was inserted
+// ahead of it, and it added exactly one id — still holds exactly.
+ok("the new id is APPENDED, not inserted", OVERLAY_TEMPLATES[REGISTRY_BEFORE_T33.length] === NEW)
+ok("the registry grew by exactly one at that point",
+  JSON.stringify(OVERLAY_TEMPLATES.slice(0, REGISTRY_BEFORE_T33.length + 1))
+  === JSON.stringify([...REGISTRY_BEFORE_T33, NEW]),
   String(OVERLAY_TEMPLATES.length))
 ok("no duplicate ids", new Set(OVERLAY_TEMPLATES).size === OVERLAY_TEMPLATES.length)
 
@@ -55,9 +61,17 @@ const pos = (t: string) => OVERLAY_TEMPLATE_ORDER.indexOf(t as OverlayTemplate) 
 // thing that was actually asked for: it sits immediately after the template it is built from.
 ok(`it is directly after POV Couple (POV Couple ${pos(BASE)}, this ${pos(NEW)})`, pos(NEW) === pos(BASE) + 1)
 ok("…and Roomie directly after it", pos("roomie") === pos(NEW) + 1)
-ok("…with the Client / Me group still contiguous and in order after Roomie",
-  ["client_me", "client_me_bad_credit", "client_me_ex_cheated", "client_me_rent_increase", "client_me_roaches"]
-    .every((t, i) => pos(t) === pos("roomie") + 1 + i))
+// T34 Military Special was later inserted between Roomie and this group, so the group is no
+// longer directly after Roomie. What was approved is that the group stays CONTIGUOUS, IN ORDER and
+// at the END of the dropdown, which is what is pinned here.
+ok("…with the Client / Me group still contiguous, in order, and last",
+  (() => {
+    const group = ["client_me", "client_me_bad_credit", "client_me_ex_cheated", "client_me_rent_increase", "client_me_roaches"]
+    const first = pos(group[0])
+    // pos() is 1-BASED, so the last member's position is the list's length.
+    return group.every((t, i) => pos(t) === first + i)
+      && pos(group[group.length - 1]) === OVERLAY_TEMPLATE_ORDER.length
+  })())
 ok("it appears in the dropdown exactly once", OVERLAY_TEMPLATE_ORDER.filter((t) => t === NEW).length === 1)
 ok("the two hidden templates are absent from the dropdown",
   !OVERLAY_TEMPLATE_ORDER.includes("market_type" as OverlayTemplate) &&
@@ -87,8 +101,14 @@ ok("same headline→detail gap",
   Math.round(B.detail!.topPx - (B.headline.topPx + B.headline.fontPx)))
 const tx = overlayTextFor(NEW), tb = overlayTextFor(BASE)
 ok("identical text treatment (shadow, edge, tracking)", JSON.stringify(tx) === JSON.stringify(tb))
-ok("detail is one step below the headline, as T26 is",
-  L.headline.fontPx - L.detail!.fontPx === B.headline.fontPx - B.detail!.fontPx)
+// The two no longer share a delta, and the reason is worth keeping: both detail lines are still
+// 36px — the flat center-hook value — but the approved wording leaves this template's headline at
+// the 38px cap while POV Couple's longer sentence fits at 37px. The RULE both follow is unchanged
+// (detail = min(36, headline - 1)); the inputs diverged. Asserted on the rule, which is what the
+// test meant, rather than on a coincidence of two templates having been the same length.
+ok("detail follows the shared center-hook rule, as T26 does",
+  L.detail!.fontPx === Math.min(36, Math.max(20, L.headline.fontPx - 1))
+  && B.detail!.fontPx === Math.min(36, Math.max(20, B.headline.fontPx - 1)))
 
 // ── 4. HEADLINE ───────────────────────────────────────────────────────────────────────────────
 console.log("\nthe headline:")
@@ -164,8 +184,8 @@ for (const t of REGISTRY_BEFORE_T33 as OverlayTemplate[]) {
   if (JSON.stringify(overlayTextFor(t)) !== JSON.stringify(overlayTextFor(BASE)) && t !== "market_type") drift++
 }
 ok("no template gained an unexpected text treatment (only market_type differs, by design)", drift === 0, String(drift))
-ok("POV Couple's own headline is untouched",
-  buildTemplateHeadline(BASE, src()) === "POV: You just moved in with the love of your life")
+ok("POV Couple carries its own approved revision, not this one",
+  buildTemplateHeadline(BASE, src()) === "POV: You just moved in with your true love")
 ok("Roomie still computes its per-person split, not the shared price line",
   /per roomie$/.test(buildTemplateDetail("roomie" as OverlayTemplate, { ...(src() as object), propertyType: "Apartment" } as never) || "x") ||
   buildTemplateDetail("roomie" as OverlayTemplate, src()) === "")

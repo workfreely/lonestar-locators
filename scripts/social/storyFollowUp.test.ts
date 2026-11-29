@@ -7,6 +7,7 @@ import {
   DEFAULT_STORY_DELAY_MINUTES, STORY_DELAY_FLAG, MAX_STORY_DELAY_MINUTES,
 } from "@/lib/social/storyFollowUp"
 import { ineligibleReason } from "@/lib/social/autopilotEligibility"
+import { BUFFER_DESTINATIONS, bufferPostTypeFor, isBufferStory } from "@/lib/social/bufferRoute"
 
 let pass = 0, fail = 0
 const ok = (l: string, c: boolean) => { if (c) { pass++; console.log(`  ✓ ${l}`) } else { fail++; console.log(`  ✗ ${l}`) } }
@@ -102,12 +103,145 @@ ok("the database enforces one Story per Reel",
   // the TARGET: the row being updated must be the story's.
   ok("…and it targets the STORY row, never the Reel",
     updates.every((u) => /\.eq\("id", storyRow!\.id\)/.test(u)) && !/\.eq\("id", reelId\)[\s\S]{0,120}\.update\(/.test(src))
+  // The select grew when the Story started taking the Reel's CURRENT artifact at release, so
+  // pinning its exact text would fail for a reason that has nothing to do with the invariant.
+  // The invariant is what is asserted: the Reel is read by id, and never updated by id.
   ok("the Reel is only ever READ, never updated",
-    /\.select\("id, status, published_at, external_post_id, connection_id"\)\.eq\("id", reelId\)/.test(src) &&
+    /\.select\("id, status, published_at, external_post_id, connection_id, rendered_storage_path, render_id, render_version"\)/.test(src) &&
+    /\.eq\("id", reelId\)\.maybeSingle\(\)/.test(src) &&
     !new RegExp('update\\([^)]*\\)[\\s\\S]{0,80}eq\\("id", reelId').test(src))
+  // ── THE STALE-ARTIFACT BUG ────────────────────────────────────────────────────────────────
+  // companionRowFrom copies the Reel's rendered file at CREATION, which is approval time. A Reel
+  // re-rendered after that leaves its companion pointing at the previous file, and the Story
+  // publishes the old video 45 minutes behind a Reel showing the new one. It happened on 24 Nov
+  // when the overlay treatment changed, and was caught by hand.
+  ok("the Story takes the Reel's CURRENT artifact when it is released",
+    /rendered_storage_path: reelArtifact/.test(src) && /render_id: \(reelRow as/.test(src) && /render_version: \(reelRow as/.test(src))
+  ok("…and only when the Reel has one, so a null cannot blank the Story's own copy",
+    /const artifactPatch = reelArtifact\s*\?\s*\{/.test(src) && /:\s*\{\}/.test(src))
+  ok("…in the same statement that gives it its slot, account and approval",
+    /\.\.\.artifactPatch,\s*\}\)/.test(src))
   ok("the Story inherits the Reel's connection, so the worker can resolve a destination",
     /connection_id: \(reelRow as \{ connection_id\?: string \| null \}\)\.connection_id/.test(src))
   ok("…and inherits approval from the Reel a human already approved", /approved_at: nowIso/.test(src))
+}
+
+// ── ALL THREE INSTAGRAM ACCOUNTS, INCLUDING THE BUFFER-ROUTED ONE ────────────────────────────
+//
+// The companion was created at approval for every Instagram Reel regardless of transport, and
+// released by instagramFinalize — which only the NATIVE path calls. So a Buffer-routed account's
+// companion was created and then never scheduled: an unapproved-looking draft that sat for ever.
+// The release now happens in both publishers, at the same point in each: the moment the row is
+// recorded published.
+console.log("\nthe release happens in BOTH publishers, at the moment the Reel is recorded published:")
+{
+  const native = read("lib/social/instagramFinalize.ts")
+  const buffer = read("app/api/cron/social-buffer-publish/route.ts")
+  ok("the native finalizer still releases it", /releaseStoryForReel\(/.test(native))
+  ok("the Buffer worker releases it too", /releaseStoryForReel\(/.test(buffer))
+  ok("…from the same module, not a second implementation",
+    /from "@\/lib\/social\/storyFollowUp"/.test(buffer) && (buffer.match(/releaseStoryForReel/g) ?? []).length <= 3)
+  // ORDER IS THE WHOLE GATE. decideStoryFollowUp reads published_at and external_post_id off the
+  // Reel, so a release called before those are written would see an unpublished Reel and skip.
+  const published = buffer.split('status: "published"')[1] ?? ""
+  ok("…after published_at is written, never before",
+    published.indexOf("releaseStoryForReel") > -1 && published.indexOf("releaseStoryForReel") < 2000)
+  ok("and it cannot fail the publish it follows", /try \{[\s\S]{0,400}releaseStoryForReel[\s\S]{0,400}catch/.test(buffer))
+  ok("a failed Reel releases nothing — the release is only in the published branch",
+    !/markFailed\([\s\S]{0,200}releaseStoryForReel/.test(buffer))
+}
+
+// ── WHAT BUFFER WILL AND WILL NOT CARRY ──────────────────────────────────────────────────────
+// Read off Buffer's live schema on 24 Nov 2026, not from documentation.
+console.log("\nBuffer carries an Instagram Story and asks for the right PostType:")
+{
+  const route = read("lib/social/bufferRoute.ts")
+  ok("instagram_story is carried", BUFFER_DESTINATIONS.includes("instagram_story"))
+  ok("instagram_reel still is", BUFFER_DESTINATIONS.includes("instagram_reel"))
+  ok("tiktok_video still is", BUFFER_DESTINATIONS.includes("tiktok_video"))
+  ok("tiktok_story is NOT — Buffer's TikTok metadata input has no type field at all",
+    !BUFFER_DESTINATIONS.includes("tiktok_story"))
+  ok("a Story asks Buffer for PostType 'story'", bufferPostTypeFor("instagram_story") === "story")
+  ok("a Reel still asks for 'reel'", bufferPostTypeFor("instagram_reel") === "reel")
+  ok("TikTok still asks for no type", bufferPostTypeFor("tiktok_video") === null)
+  ok("isBufferStory names exactly the one surface",
+    isBufferStory("instagram_story") && !isBufferStory("instagram_reel") && !isBufferStory("tiktok_video"))
+  ok("the live schema evidence is recorded where the decision is made",
+    /TikTokPostMetadataInput\s*\{ isAiGenerated, title \}/.test(route))
+  ok("…including why the old exclusion was lifted rather than forgotten",
+    /defaultToReminders/.test(route) && /notificationStatus/.test(route))
+}
+
+// A Story must send NO TEXT. Text, links and stickers are what push Buffer into reminder
+// publishing, which an unattended cron cannot complete — and a Story has no caption anyway.
+console.log("\na Story sends no text, and a Reel still sends its caption:")
+{
+  const buffer = read("app/api/cron/social-buffer-publish/route.ts")
+  ok("the publish body branches on the surface",
+    /text: isBufferStory\(destination\) \? "" : truncateToRunes\(caption, 2200\)/.test(buffer))
+  ok("the caption is still built by the shared builder, for both surfaces",
+    /buildInstagramCaptionPayload\(/.test(buffer))
+  ok("no link and no stickerFields are ever sent", !/stickerFields/.test(buffer) && !/\blink:/.test(buffer))
+}
+
+// ── AND THE GUARANTEES THAT MUST SURVIVE ALL OF THAT ─────────────────────────────────────────
+console.log("\nthe four requirements, unchanged by any of this:")
+{
+  const companion = read("lib/social/storyCompanion.ts")
+  ok("same rendered video as the Reel — the artifact is copied, never re-rendered",
+    /rendered_storage_path: reel\.rendered_storage_path/.test(companion) && /render_id: reel\.render_id/.test(companion))
+  ok("45 minutes after the Reel ACTUALLY publishes", DEFAULT_STORY_DELAY_MINUTES === 45
+    && storyDueAt("2026-11-24T13:30:00.000Z") === "2026-11-24T14:15:00.000Z")
+  ok("no duplicate Stories — one per Reel, by a unique index on follows_post_id",
+    /follows_post_id: reelId/.test(companion))
+  ok("a Reel that did not publish releases nothing",
+    decideStoryFollowUp({ reel: { status: "needs_attention", publishedAt: null, externalPostId: null }, story: STORY_READY }).schedule === false)
+  ok("…and neither does one with an id but no publish time",
+    decideStoryFollowUp({ reel: { status: "published", publishedAt: null, externalPostId: "x" }, story: STORY_READY }).schedule === false)
+  ok("no extra approval is asked of anyone — the Story inherits the Reel's",
+    /approved_at: nowIso/.test(read("lib/social/storyFollowUp.ts")))
+}
+
+// ── THE WORKERS NEED A TIME BUDGET ───────────────────────────────────────────────────────────
+// A Vercel Node function without maxDuration gets the platform default, which is seconds. The
+// Buffer worker makes several round trips per post and allows createPost 30 seconds on its own,
+// so on 24 Nov it was killed mid-publish: the row was left claimed with no post id and NO
+// error_message, because the catch that records Buffer's own words never ran. The stranded sweep
+// then reported a generic message and the real cause was simply missing.
+console.log("\nevery publish worker declares a time budget:")
+for (const [label, file] of [
+  ["Buffer", "app/api/cron/social-buffer-publish/route.ts"],
+  ["Instagram", "app/api/cron/social-instagram-publish/route.ts"],
+  ["TikTok", "app/api/cron/social-tiktok-publish/route.ts"],
+  ["render", "app/api/cron/social-render/route.ts"],
+] as const) {
+  ok(`the ${label} worker sets maxDuration`, /export const maxDuration = \d+/.test(read(file)))
+}
+ok("the Buffer worker's budget is at least its own createPost timeout",
+  Number(read("app/api/cron/social-buffer-publish/route.ts").match(/maxDuration = (\d+)/)?.[1] ?? 0) >= 60)
+
+// ── THE TRIGGER MUST NOT UNDO THE RELEASE ────────────────────────────────────────────────────
+// Copying the Reel's artifact at release looks, to social_posts_agent_review_on_change, exactly
+// like "the video was re-rendered after you approved it" — so on an agent-owned companion it
+// stamped needs_review_at and cleared the approved_at that releaseStoryForReel had just set, in
+// the same statement. The Story came out scheduled, flagged and unapprovable: it could never
+// publish. That is what happened to Lisette's debut Story, released for 20:26:47 and arriving
+// held. Applied as 20261124000001_agent_review_skips_companions.sql.
+console.log("\nthe review trigger leaves companions alone:")
+{
+  const SQL = read("supabase/migrations/20261124000001_agent_review_skips_companions.sql")
+  ok("a row with follows_post_id returns early", /if new\.follows_post_id is not null then\s*\n\s*return new;/.test(SQL))
+  ok("…before the approved-or-scheduled test, so a released Story is never reached",
+    SQL.indexOf("new.follows_post_id is not null") < SQL.indexOf("new.approved_at is null and new.status is distinct from"))
+  ok("an agent's own Reel still loses its approval when its content changes",
+    /new\.approved_at := null/.test(SQL) && /The video was re-rendered after you approved it\./.test(SQL))
+  ok("admin rows still return early as they always did", /if v_is_agent is not true then/.test(SQL))
+  ok("the first-render exemption from the earlier migration is carried forward, not dropped",
+    /v_had_render := old\.rendered_storage_path is not null/.test(SQL))
+  ok("it refuses to commit unless both halves took effect",
+    /raise exception 'companion Stories still blocked/.test(SQL) && /raise exception 'the trigger function was not replaced'/.test(SQL))
+  ok("the repair only touches companions whose Reel actually published",
+    /and r\.published_at is not null/.test(SQL))
 }
 
 console.log(`\nStory follow-up: ${pass} passed, ${fail} failed`)

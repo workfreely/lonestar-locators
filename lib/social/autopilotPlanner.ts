@@ -18,6 +18,10 @@ import { planDailyTimes, dayKeysFrom, type Occupancy, type Placement } from "@/l
 import { effectiveDailyTimes, marketOrderFor } from "@/lib/social/autopilotDestination"
 import { planRotation, rotatePool, type RotationCollision } from "@/lib/social/autopilotRotation"
 import { ineligibleReason, type EligibilityInput, type Ineligible } from "@/lib/social/autopilotEligibility"
+import { renderRefusalFor, type RenderIdentityState } from "@/lib/social/renderAuthorization"
+import { parseMarketRestriction, isMarketAllowed } from "@/lib/social/marketRestriction"
+import { balancedMarketRequest, marketImbalance } from "@/lib/social/marketBalance"
+import { assignedTo } from "@/lib/social/personalOwnership"
 
 export type PoolPost = EligibilityInput & {
   id: string
@@ -28,6 +32,16 @@ export type PoolPost = EligibilityInput & {
   placeId: string | null
   market: string | null
   propertyName: string | null
+  /** The identity recorded for this post's artifact, when it has a social_renders row. Absent on
+   *  every render made before Phase B, which the predicate reads as 'unknown'. */
+  identityState?: RenderIdentityState | null
+  identityOwnerUserId?: string | null
+  /** social_content.available_to_agents — the operator's sharing decision for the SOURCE. */
+  availableToAgents?: boolean | null
+  /** social_content.personal_agent_user_id — WHOSE personal video this is, when it is assigned to
+   *  one person's accounts. Absent on every row that predates the column, which reads as
+   *  unassigned and is governed exactly as today. See lib/social/personalOwnership.ts. */
+  personalAgentUserId?: string | null
 }
 
 /**
@@ -58,6 +72,10 @@ export function propertyKeyOf(p: Pick<PoolPost, "placeId" | "propertyName" | "ma
 
 export type AutopilotRule = {
   connectionId: string
+  /** The destination's own identity, straight off social_connections. A null agent means the
+   *  OWNER's account — the live TikTok row's shape — not "no agent". */
+  agentUserId?: string | null
+  ownerUserId?: string | null
   /**
    * THE DESTINATION'S OWN PLATFORM, derived from the connection's provider — never a global.
    *
@@ -76,6 +94,42 @@ export type AutopilotRule = {
    *  day count. The only bound is planAutopilot's `maxDays` safety cap, which is global rather than
    *  per rule so two connections cannot disagree about how far the queue reaches. */
   marketWeights: Record<string, number>
+  /**
+   * THE HARD MARKET RESTRICTION — null means unrestricted.
+   *
+   * Not a preference. `marketWeights` above is the preference, and a preference is satisfied by
+   * ORDER: when the preferred market has nothing fresh, the slot falls forward to whatever else is
+   * in the pool and records a MarketFallback. That is right for an account that leans towards a
+   * market and wrong for one that is only permitted to post it.
+   *
+   * This list removes the other markets from the destination's candidate set BEFORE any selection
+   * happens, so the fallback branch has nothing else to reach for and cannot substitute. When the
+   * permitted market has no eligible inventory the slot is left UNFILLED — the same outcome the
+   * cooldown already produces, and the only outcome that is honest for a Dallas-only account.
+   *
+   * REQUIRED rather than optional, deliberately: a destination whose restriction was forgotten
+   * would read as unrestricted, and this type is the place where that omission is still cheap to
+   * notice. The publish workers re-check the column independently, so a planner that somehow got
+   * it wrong still cannot publish the wrong market.
+   */
+  allowedMarkets: readonly string[] | null
+  /**
+   * WHILE SET, this destination may be offered ONLY this source content — its first video.
+   *
+   * Resolved by the caller rather than computed here, because "has the debut published on every
+   * one of this agent's destinations?" is a question about rows, and this module is pure. Null
+   * once it is satisfied, and null for every destination that never had one, so the pool is the
+   * same object it has always been. See lib/social/debutGate.ts.
+   */
+  debutContentId?: string | null
+  /**
+   * Ask for the LEAST-POSTED permitted market rather than the one the slot index names.
+   *
+   * OPT-IN, and absent means the parity rule this planner has always used — so a destination that
+   * does not set it takes the identical code path and produces the identical plan. See
+   * lib/social/marketBalance.ts for why parity drifts once one market runs dry.
+   */
+  balanceMarkets?: boolean
   marketRotationSeed: number | null
   /** social_connections.stagger_offset_minutes — null ⇒ derived. */
   staggerOffsetMinutes: number | null
@@ -162,6 +216,14 @@ export type AutopilotPlan = {
     firstRecycleAt: { dateKey: string; minute: number; propertyName: string | null } | null
     /** Must always be 0 — a placement inside its cooldown is a planner bug, not a policy choice. */
     cooldownViolations: number
+    /** Must always be 0 — a restricted destination offered another market is a planner bug. This
+     *  is the number a dry run reads to prove the restriction held, rather than inferring it from
+     *  the absence of something in the plan. */
+    marketRestrictionViolations: number
+    /** Placements dropped because their destination had already reached its posts_per_day on that
+     *  calendar day. Not an error: it is the limit doing its job, usually on an occurrence that
+     *  was bumped forward onto an already-full day. */
+    dailyCapSkips: number
     cooldownDays: number
     marketFallbacks: number
     /** Slots the cap asked for that could not be filled because everything was inside cooldown. */
@@ -233,7 +295,8 @@ export function planAutopilot(input: {
   const excluded: { postId: string; reason: Ineligible }[] = []
   const collisions: RotationCollision[] = []
   const byPlatformStats: AutopilotPlan["inventory"]["byPlatform"] = []
-  let unfilledSlots = 0, requiredPoolSize = 0, cooldownViolations = 0
+  let unfilledSlots = 0, requiredPoolSize = 0, cooldownViolations = 0, marketRestrictionViolations = 0
+  let dailyCapSkips = 0
   let freshPlacements = 0, recycledPlacements = 0
   const recycledPropertyKeys = new Set<string>()
   const usableSomewhere = new Set<string>()
@@ -249,11 +312,20 @@ export function planAutopilot(input: {
     }
     if (pool.length === 0) notes.push(`No eligible ${platform} inventory: nothing rendered, unscheduled and unassigned for that network.`)
 
-    const postsPerDay = Math.max(1, Math.min(...groupRules.map((r) => r.postsPerDay), 3) || 1)
+    // ── EACH DESTINATION'S OWN CADENCE ────────────────────────────────────────────────────
+    // This was `Math.min(...groupRules.map((r) => r.postsPerDay), 3)` — ONE number for the whole
+    // platform, taken as the minimum. Setting @locatorbeast to 1 a day therefore halved
+    // @realestatepro_tx's queue, which is the cross-destination coupling that had to go. The rate
+    // now travels with the rule, and planRotation consumes each connection at ITS OWN rate rather
+    // than assuming a shared one.
     const dayKeys = dayKeysFrom(input.startDateKey, maxDays)
+    const rateOf = (r: AutopilotRule) => Math.max(1, Math.trunc(r.postsPerDay) || 1)
     const rotation = planRotation({
-      connections: groupRules.map((r) => ({ connectionId: r.connectionId, startIndex: r.startIndex })),
-      poolSize: pool.length, postsPerDay, dayKeys: dayKeys.slice(0, 7),
+      connections: groupRules.map((r) => ({
+        connectionId: r.connectionId, startIndex: r.startIndex, postsPerDay: rateOf(r),
+      })),
+      poolSize: pool.length, postsPerDay: Math.max(...groupRules.map(rateOf), 1),
+      dayKeys: dayKeys.slice(0, 7),
     })
     collisions.push(...rotation.collisions)
     requiredPoolSize += rotation.requiredPoolSize
@@ -268,15 +340,98 @@ export function planAutopilot(input: {
     let groupDaysFilled = 0, groupFreshDays = 0
 
     for (const rule of groupRules) {
+      // ── THE PER-DESTINATION MARKET RESTRICTION, APPLIED BEFORE ANY SELECTION ──────────────
+      // Everything below this point sees only what this destination is permitted to post. That
+      // ordering is the guarantee: `fresh`, `legal`, the market order, the fallback's "is there
+      // any inventory in that market" question and the creative choice all read the RESTRICTED
+      // set, so no line further down has to remember the restriction and none of them can
+      // substitute another market. An empty restricted set simply yields no candidate, and the
+      // existing `unfilledSlots++; continue` leaves the slot empty.
+      //
+      // Filtering per RULE rather than per platform group is what keeps the two Instagram
+      // destinations independent: @realestatepro_tx is unrestricted and still draws from the
+      // whole group pool, with the same rotation, the same stagger and the same required-pool
+      // accounting as before. An unrestricted rule reuses the group's own map by identity, so it
+      // is not merely equivalent to today's behaviour — it is the same object.
+      const allowed = parseMarketRestriction(rule.allowedMarkets)
+      // ── THE FIRST VIDEO, NARROWING THE POOL BEFORE THE MARKET EVEN MATTERS ───────────────
+      // While a debut is outstanding this destination has exactly one thing it may be offered, so
+      // the earliest slot takes the debut rather than taking whatever the rotation preferred and
+      // leaving the first video for later. Null for every destination without one, which hands
+      // the SAME array object on to the market filter below.
+      const debutOnly = (rule.debutContentId ?? "").trim()
+      const debutPool = debutOnly ? pool.filter((p) => (p.sourceContentId ?? "").trim() === debutOnly) : pool
+      if (debutOnly && debutPool.length === 0) {
+        notes.push(`Destination ${rule.connectionId} is held for its first video (content ${debutOnly}), which is not in the eligible pool — render and approve it, or clear the designation. Every slot is left UNFILLED rather than publishing something ahead of it.`)
+      }
+      // ── THE MARKET RESTRICTION, WAIVED ONLY FOR THIS PERSON'S OWN PERSONAL VIDEO ──────────
+      // A personal video is a person, not a property, so it carries no market and a restricted
+      // destination would refuse it for having none — which would make "Lisette — Personal"
+      // unpublishable on the only accounts it is allowed to reach. The waiver is as narrow as it
+      // can be: the row must NAME somebody, and that somebody must be THIS destination's own
+      // effective agent. An unassigned row is never waived, so the restriction is unchanged for
+      // the whole existing library, and the identity refusal below still asks the same question
+      // independently rather than trusting the order of two checks.
+      const ruleAgent = rule.agentUserId ?? rule.ownerUserId ?? null
+      const marketPool = allowed
+        ? debutPool.filter((p) => isMarketAllowed(allowed, p.market) || assignedTo(p, ruleAgent))
+        : debutPool
+
+      // ── CHECKPOINT 1 of 3: WHAT THIS DESTINATION'S AGENT MAY BE OFFERED ──────────────────
+      // Asked here because this is already the place the pool narrows to one destination. A post
+      // the publisher would refuse must never occupy a slot: the slot is the scarce thing, and a
+      // post that fails at 19:30 cannot be replaced before 19:30.
+      //
+      // The result is built so that when NOTHING is refused — every destination today — rulePool
+      // is the very same array object the market filter produced, preserving the identity the
+      // block below relies on. Phase C therefore cannot alter the operator's own planning, by
+      // object identity rather than by argument.
+      const identityRefused = new Set<string>()
+      for (const p of marketPool) {
+        const refusal = renderRefusalFor({
+          render: { identityState: p.identityState ?? null, identityOwnerUserId: p.identityOwnerUserId ?? null },
+          source: { availableToAgents: p.availableToAgents ?? null, personalAgentUserId: p.personalAgentUserId ?? null },
+          destination: { connectionId: rule.connectionId, agent_user_id: rule.agentUserId ?? null, owner_user_id: rule.ownerUserId ?? null },
+        })
+        if (refusal) identityRefused.add(p.id)
+      }
+      if (identityRefused.size > 0) {
+        notes.push(`Destination ${rule.connectionId}: ${identityRefused.size} otherwise-eligible post(s) withheld — not certified free of personal identity, or marked Personal — Only Me.`)
+      }
+      const rulePool = identityRefused.size === 0 ? marketPool : marketPool.filter((p) => !identityRefused.has(p.id))
+      let rulePostsByProperty = postsByProperty
+      if (allowed || debutOnly || identityRefused.size > 0) {
+        const m = new Map<string, PoolPost[]>()
+        for (const p of rulePool) {
+          const k = propertyKeyOf(p)
+          m.set(k, [...(m.get(k) ?? []), p])
+        }
+        rulePostsByProperty = m
+        if (rulePool.length === 0 && allowed) {
+          notes.push(`Destination ${rule.connectionId} is restricted to ${allowed.join(", ")} and has no eligible ${platform} inventory there — every slot is left UNFILLED rather than substituting another market.`)
+        }
+      }
+
+      // THIS destination's cadence, not the platform's. `rule.dailyTimes` already carries the
+      // times its own posts_per_day selected (see dailyTimesForPostsPerDay), and the SAME value is
+      // what the occupancy builder was given — so the minute marked spent is the minute this tries
+      // to fill, which is the invariant autopilotOccupancy's header asks callers to keep.
+      const rulePostsPerDay = rateOf(rule)
       const times = effectiveDailyTimes(rule.connectionId, rule.staggerOffsetMinutes, rule.dailyTimes)
       const placements: Placement[] = planDailyTimes({
         intervalDays: 1, dailyTimes: times, days: dayKeys,
         occupancy: input.occupancyByConnection?.get(rule.connectionId) ?? new Map(),
-        maxOccurrences: maxDays * postsPerDay,
+        maxOccurrences: maxDays * rulePostsPerDay,
       })
+      // THE HARD PER-CALENDAR-DAY CEILING. Deriving the times is not enough on its own: when a
+      // day's minute is already occupied, planDailyTimes BUMPS the occurrence to the next day, so
+      // a day can receive its own placements plus a bumped one and exceed the limit. Counting per
+      // dateKey is what makes "at most N posts on a calendar day for this destination" true
+      // whatever the bumping does.
+      const placedOnDay = new Map<string, number>()
       const start = rotation.startIndices.get(rule.connectionId) ?? 0
-      const orderedProps = rotatePool([...postsByProperty.keys()], start)
-      const marketsPresent = pool.map((p) => p.market ?? "").filter(Boolean)
+      const orderedProps = rotatePool([...rulePostsByProperty.keys()], start)
+      const marketsPresent = rulePool.map((p) => p.market ?? "").filter(Boolean)
       const order = marketOrderFor(rule.connectionId, weightedMarketOrder(rule.marketWeights, marketsPresent), rule.marketRotationSeed)
 
       // lastPosted starts from real history and is advanced as this plan places things, so the
@@ -287,13 +442,28 @@ export function planAutopilot(input: {
       }
       // Which creative was last used for a property, so a recycle prefers a different one.
       const usedCreatives = new Map<string, Set<string>>()
+      // What this destination has PLACED per market, which is what balancedMarketRequest reads.
+      // Counted from pick.market — the market that actually went out — never from wantMarket,
+      // because a slot that fell forward posted the market it landed on, not the one it asked for.
+      const achievedMarkets = new Map<string, number>()
       let reuseRecorded = false
       let lastFilledDay: string | null = null, lastFreshDay: string | null = null
 
       for (const pl of placements) {
+        if ((placedOnDay.get(pl.dateKey) ?? 0) >= rulePostsPerDay) {
+          dailyCapSkips++
+          continue
+        }
         const slotMs = Date.parse(input.wallClockToUtc(pl.dateKey, pl.minute, rule.timezone))
-        const wantMarket = order.length ? order[placements.indexOf(pl) % order.length] : null
-        const marketOf = (k: string) => postsByProperty.get(k)?.[0]?.market ?? null
+        // THE PARITY RULE STAYS THE DEFAULT. `balanceMarkets` replaces it with a choice made from
+        // what this destination has actually placed, which is the same answer whenever both
+        // markets have inventory and a different one only where parity would have drifted.
+        const wantMarket = order.length
+          ? (rule.balanceMarkets === true
+              ? balancedMarketRequest(order, achievedMarkets)
+              : order[placements.indexOf(pl) % order.length])
+          : null
+        const marketOf = (k: string) => rulePostsByProperty.get(k)?.[0]?.market ?? null
 
         const fresh = orderedProps.filter((k) => !lastPosted.has(k))
         let key: string | undefined
@@ -303,7 +473,7 @@ export function planAutopilot(input: {
         if (fresh.length) {
           key = wantMarket ? fresh.find((k) => marketOf(k) === wantMarket) : fresh[0]
           if (!key && wantMarket) {
-            fallbackReason = pool.some((p) => p.market === wantMarket) ? "market_inventory_already_used" : "no_eligible_inventory_in_market"
+            fallbackReason = rulePool.some((p) => p.market === wantMarket) ? "market_inventory_already_used" : "no_eligible_inventory_in_market"
             key = fresh[0]
           }
         } else {
@@ -314,7 +484,7 @@ export function planAutopilot(input: {
           if (legal.length === 0) { unfilledSlots++; continue }
           key = wantMarket ? legal.find((k) => marketOf(k) === wantMarket) : legal[0]
           if (!key) {
-            if (wantMarket) fallbackReason = pool.some((p) => p.market === wantMarket) ? "market_inventory_already_used" : "no_eligible_inventory_in_market"
+            if (wantMarket) fallbackReason = rulePool.some((p) => p.market === wantMarket) ? "market_inventory_already_used" : "no_eligible_inventory_in_market"
             key = legal[0]
           }
           recycled = true
@@ -322,10 +492,27 @@ export function planAutopilot(input: {
         if (!key) { unfilledSlots++; continue }
 
         // CREATIVE CHOICE: prefer a depiction of this property the connection has not used yet.
-        const variants = postsByProperty.get(key) ?? []
+        const variants = rulePostsByProperty.get(key) ?? []
         const used = usedCreatives.get(key) ?? new Set<string>()
         const pick = variants.find((v) => !used.has(v.id)) ?? variants[0]
         if (!pick) { unfilledSlots++; continue }
+
+        // THE INVARIANT, ASSERTED RATHER THAN ASSUMED. Filtering the pool above makes this
+        // unreachable today — `pick` can only have come out of rulePool. It is checked anyway
+        // because "a restricted destination never carries another market" is the property this
+        // feature exists to provide, and a property nobody can observe is one nobody notices
+        // breaking. The slot is left unfilled and the count is reported; it must always be 0.
+        // THE SAME WAIVER AS THE POOL FILTER ABOVE. Without it this assertion fires on exactly
+        // the row the filter deliberately admitted — an assigned personal video, which carries no
+        // market — and reports a planner BUG for the one case that is correct. Recomputed from the
+        // row rather than carried down as a flag, so the two can only ever disagree if the row
+        // changed, which is what an invariant check is for.
+        if (!isMarketAllowed(allowed, pick.market) && !assignedTo(pick, ruleAgent)) {
+          marketRestrictionViolations++
+          unfilledSlots++
+          continue
+        }
+
         used.add(pick.id); usedCreatives.set(key, used)
 
         const prevMs = lastPosted.get(key) ?? null
@@ -335,7 +522,7 @@ export function planAutopilot(input: {
         if (recycled) {
           recycledPlacements++; recycledPropertyKeys.add(key)
           if (!reuseRecorded) {
-            reusePoints.push({ connectionId: rule.connectionId, dateKey: pl.dateKey, minute: pl.minute, uniqueSourcesExhausted: postsByProperty.size })
+            reusePoints.push({ connectionId: rule.connectionId, dateKey: pl.dateKey, minute: pl.minute, uniqueSourcesExhausted: rulePostsByProperty.size })
             reuseRecorded = true
           }
         } else { freshPlacements++; lastFreshDay = pl.dateKey }
@@ -344,6 +531,9 @@ export function planAutopilot(input: {
           marketFallbacks.push({ connectionId: rule.connectionId, dateKey: pl.dateKey, minute: pl.minute, requestedMarket: wantMarket, selectedMarket: pick.market, reason: fallbackReason })
         }
         lastPosted.set(key, slotMs)
+        const placedMarket = (pick.market ?? "").trim()
+        if (placedMarket) achievedMarkets.set(placedMarket, (achievedMarkets.get(placedMarket) ?? 0) + 1)
+        placedOnDay.set(pl.dateKey, (placedOnDay.get(pl.dateKey) ?? 0) + 1)
         lastFilledDay = pl.dateKey
         planned.push({
           postId: pick.id, sourceContentId: pick.sourceContentId, connectionId: rule.connectionId,
@@ -354,6 +544,12 @@ export function planAutopilot(input: {
           propertyKey: key, isRecycled: recycled, lastPostedAt: prevMs === null ? null : new Date(prevMs).toISOString(),
           daysSinceLastPosted: days,
         })
+      }
+      if (rule.balanceMarkets === true && order.length > 1) {
+        const spread = marketImbalance(order, achievedMarkets)
+        if (spread > 1) {
+          notes.push(`Destination ${rule.connectionId} asked for a balanced ${order.join("/")} rotation but placed them ${order.map((m) => `${m} ${achievedMarkets.get(m) ?? 0}`).join(", ")} — a spread of ${spread}. The thinner market has no eligible inventory; balance returns on its own once it does.`)
+        }
       }
       const dayIndex = (d: string | null) => (d ? dayKeys.indexOf(d) + 1 : 0)
       groupDaysFilled = Math.max(groupDaysFilled, dayIndex(lastFilledDay))
@@ -378,6 +574,8 @@ export function planAutopilot(input: {
   if (unfilledSlots > 0) notes.push(`${unfilledSlots} slot(s) left unfilled: every property was still inside its ${cooldownDays}-day cooldown. The queue ends rather than repeating too soon.`)
   if (recycledPlacements > 0) notes.push(`Fresh inventory runs out after ${freshRunwayDays} day(s); ${recycledPlacements} placement(s) recycle ${recycledPropertyKeys.size} propert${recycledPropertyKeys.size === 1 ? "y" : "ies"}, the longest-unused first.`)
   if (cooldownViolations > 0) notes.push(`BUG: ${cooldownViolations} placement(s) violate the ${cooldownDays}-day cooldown.`)
+  if (dailyCapSkips > 0) notes.push(`${dailyCapSkips} placement(s) dropped at a destination's daily limit — a bumped occurrence landed on a day already at its posts_per_day.`)
+  if (marketRestrictionViolations > 0) notes.push(`BUG: ${marketRestrictionViolations} placement(s) were blocked by a destination's market restriction AFTER selection — the pool filter should have made that impossible.`)
   if (marketFallbacks.length > 0) notes.push(`${marketFallbacks.length} slot(s) fell forward to another market.`)
 
   return {
@@ -388,7 +586,8 @@ export function planAutopilot(input: {
       freshPropertiesAvailable: distinctProperties, freshPlacements, recycledPlacements,
       recycledProperties: recycledPropertyKeys.size, daysFillable, freshRunwayDays,
       firstRecycleAt: firstRecycled ? { dateKey: firstRecycled.dateKey, minute: firstRecycled.minute, propertyName: firstRecycled.propertyName } : null,
-      cooldownViolations, cooldownDays, marketFallbacks: marketFallbacks.length,
+      cooldownViolations, marketRestrictionViolations, dailyCapSkips, cooldownDays,
+      marketFallbacks: marketFallbacks.length,
       unfilledSlots, collisions: collisions.length, byPlatform: byPlatformStats,
     },
     notes,

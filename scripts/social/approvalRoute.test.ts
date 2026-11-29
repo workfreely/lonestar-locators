@@ -246,6 +246,27 @@ console.log("\n5. unchanged presenter settings do not invalidate a completed ren
       && /patch\.approved_at = null/.test(invalidationBlock))
 }
 
+console.log("\n5b. the administrator's approval satisfies the agent review (owner policy, 25 Nov 2026):")
+{
+  // An explicit `approved: true` now also resolves needs_review, so an owner-driven change does
+  // not park every agent-owned post until each agent logs in. The three things that make this a
+  // policy change rather than a hole are asserted here, because a future edit that quietly drops
+  // any of them would turn the safeguard off rather than reassign it.
+  const approveBlock = src.slice(src.indexOf("if (body.approved === true)"), src.indexOf("} else if (body.approved === false)"))
+  ok("approving clears needs_review_at", /patch\.needs_review_at = null/.test(approveBlock))
+  ok("…and its reason", /patch\.needs_review_reason = null/.test(approveBlock))
+  ok("…only when there is a current render to approve",
+    /willHaveRender/.test(approveBlock) && /nothing_to_approve/.test(approveBlock))
+  // The flag is still RAISED by the trigger, and still blocks publishing until resolved. Neither
+  // is this route's to change, and a test that only checked the clearing would not notice if one
+  // of them disappeared.
+  const hold = read("lib/social/publishHold.ts")
+  ok("the publish-time agent hold is untouched", /needsReviewAt/.test(hold) && /UNCONDITIONAL/.test(hold))
+  ok("the agent's own decision endpoint still clears its own review",
+    /needs_review_at: null/.test(read("app/api/agent/social/decide/[contentId]/route.ts")))
+  ok("declining still revokes approval", /patch\.approved_at = null/.test(src.slice(src.indexOf("body.approved === false"))))
+}
+
 console.log("\n6. nothing unrelated moved:")
 {
   // The other consumers of `stored` must still find what they read.

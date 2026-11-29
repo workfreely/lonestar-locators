@@ -10,9 +10,10 @@ import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase/client"
 import { POST_STATUS_LABEL, type PostStatus } from "@/lib/social/postStatus"
 import { previewAspectClass } from "@/lib/social/postTypes"
+import { formatSocialEditableDate, parseSocialEditableDate } from "@/lib/social/displayName"
 import { SiInstagram, SiTiktok, SiYoutube } from "react-icons/si"
 import type { IconType } from "react-icons"
-import { buildHashtags, normalizeHashtag, hashtagLimitFor, MAX_HASHTAGS } from "@/lib/social/hashtags"
+import { normalizeHashtag, hashtagLimitFor, hashtagsForPost, MAX_HASHTAGS } from "@/lib/social/hashtags"
 import { voiceClipsFit } from "@/lib/social/voiceFit"
 import { useVoicePreview } from "@/components/crm/social/useVoicePreview"
 import { PRICE_LABEL_MODES, priceLabelMode as narrowPriceLabelMode, type PriceLabelMode, buildCaption, specialDisplay, buildTemplateHeadline, buildTemplateDetail, OVERLAY_TEMPLATES, OVERLAY_TEMPLATE_ORDER, OVERLAY_TEMPLATE_LABEL, DEFAULT_OVERLAY_TEMPLATE, type OverlayTemplate, isOverlayPreviewStale, type OverlayPreviewBaseline, type SourceMeta } from "@/lib/social/composePost"
@@ -34,7 +35,7 @@ import { parseAmenities, serializeAmenities } from "@/lib/social/amenities"
 import { SOCIAL_MARKETS } from "@/lib/social/markets"
 import { PROPERTY_TYPES } from "@/lib/social/propertyTypes"
 import { BUILDING_TYPES } from "@/lib/social/buildingTypes"
-import { detectMarket } from "@/lib/social/filenameInference"
+import { marketAfterMatch } from "@/lib/social/filenameInference"
 import PropertySearchField from "@/components/crm/social/PropertySearchField"
 import { resolveLoadedCopy } from "@/lib/social/loadedCopy"
 import ScheduleWorkspace from "@/components/crm/social/ScheduleWorkspace"
@@ -405,9 +406,17 @@ export default function PostEditor({ postId, from }: { postId: string; from?: st
   // "(Penthouses Showcase)" qualifier belongs. Keeping them apart is the whole point: a qualifier
   // typed into the property field used to clear the match, which disabled Building Type.
   //
-  // loadedDisplayName is the value the server sent. patchSource sends displayName ONLY when it
-  // differs, because the content PATCH sets name_customized = true for ANY displayName it
-  // receives — sending it on every save would silently freeze every video's auto-naming.
+  // loadedDisplayName is the value the server sent, in its STORED ISO form. patchSource sends
+  // displayName ONLY when it differs, because the content PATCH sets name_customized = true for
+  // ANY displayName it receives — sending it on every save would silently freeze every video's
+  // auto-naming.
+  //
+  // THE FIELD SHOWS MM-DD-YYYY, THE COLUMN KEEPS ISO. `displayName` below holds the SHOWN value
+  // (formatSocialEditableDate of what the server sent); loadedDisplayName keeps the stored one,
+  // unformatted, so the two are never confused. The save path converts back with
+  // parseSocialEditableDate before the PATCH, and decides "did the operator touch this?" by
+  // comparing the shown value against the shown form of what was loaded — never by comparing a
+  // shown value against a stored one, which would read as an edit on every open.
   const [displayName, setDisplayName] = useState("")
   const loadedDisplayName = useRef("")
   const [propertyType, setPropertyType] = useState("")
@@ -562,7 +571,7 @@ export default function PostEditor({ postId, from }: { postId: string; from?: st
       setScheduleVal(isoToLocalInput(p.scheduledAt))
       setSourceContentId(p.sourceContentId ?? null)
       setPropertyName(p.source?.propertyName ?? "")
-      setDisplayName(p.source?.displayName ?? "")
+      setDisplayName(formatSocialEditableDate(p.source?.displayName ?? ""))
       loadedDisplayName.current = p.source?.displayName ?? ""
       setPropertyType(p.source?.propertyType ?? "")
       setMarket(p.source?.market ?? "")
@@ -621,7 +630,7 @@ export default function PostEditor({ postId, from }: { postId: string; from?: st
         seed,
         template: tpl,
         generatedHeadline: genHead,
-        generatedHashtags: buildHashtags(meta.market, MAX_HASHTAGS, meta.propertyType),
+        generatedHashtags: hashtagsForPost(tpl, meta.market, meta.propertyType),
       })
       setHeadlineDirty(loaded.headlineDirty)
       const loadedHeadline = loaded.headline
@@ -685,11 +694,15 @@ export default function PostEditor({ postId, from }: { postId: string; from?: st
       body: JSON.stringify({
         propertyName, propertyType, market, areaNeighborhood, district, placeId, special,
         budgetRange: priceRange, priceLabelMode: priceMode, amenities,
-        // Only when the operator actually changed it — see loadedDisplayName.
-        ...(displayName !== loadedDisplayName.current ? { displayName } : {}),
+        // Only when the operator actually changed it — see loadedDisplayName. The comparison is
+        // shown-vs-shown and the value sent is the canonical ISO one, so reopening and saving a
+        // title nobody edited sends nothing and cannot set name_customized.
+        ...(displayName !== formatSocialEditableDate(loadedDisplayName.current)
+          ? { displayName: parseSocialEditableDate(displayName) }
+          : {}),
       }),
     })
-    if (res.ok) loadedDisplayName.current = displayName
+    if (res.ok) loadedDisplayName.current = parseSocialEditableDate(displayName)
     return res.ok
   }, [sourceContentId, propertyName, displayName, propertyType, market, areaNeighborhood, district, placeId, special, priceRange, priceMode, amenities])
 
@@ -707,8 +720,22 @@ export default function PostEditor({ postId, from }: { postId: string; from?: st
           body: JSON.stringify({ ...fieldsBody(), ...extra }),
         })
         if (!res.ok) {
-          const j = (await res.json().catch(() => ({}))) as { error?: string }
-          setError(j.error === "valid scheduledAt required" ? "Pick a date and time to schedule." : "Couldn't save.")
+          const j = (await res.json().catch(() => ({}))) as { error?: string; detail?: string }
+          // SAY WHICH SAVE FAILED, AND WHY. A bare "Couldn't save." is what made the 409 on this
+          // path cost an hour to find: the route had already explained itself and the explanation
+          // was dropped on the floor. Known refusals get a sentence an operator can act on;
+          // anything else shows the route's own `detail` rather than nothing. PUBLISH_NOW_ERRORS is
+          // deliberately not reused: `not_approved` from the publish route means "approve before
+          // publishing", while on a save it means a scheduled time cannot be moved yet.
+          setError(
+            j.error === "valid scheduledAt required"
+              ? "Pick a date and time to schedule."
+              : j.error === "not_approved"
+                ? "Approve this video before moving its scheduled time. Your other edits were not saved."
+                : j.detail?.trim()
+                  ? j.detail.trim()
+                  : "Couldn't save.",
+          )
           return false
         }
         if (successMsg) setNotice(successMsg)
@@ -1084,7 +1111,9 @@ export default function PostEditor({ postId, from }: { postId: string; from?: st
   const removeTag = (idx: number) => { setHashtags((prev) => prev.filter((_, i) => i !== idx)); setHashtagsDirty(true) }
   // Suggest from the approved bank, capped at the Instagram limit — this RE-SYNCS hashtags to the
   // current market/type, so it clears the manual-override flag.
-  const suggestTags = () => { setHashtags(buildHashtags(market || post?.source?.market, MAX_HASHTAGS, propertyType || post?.source?.propertyType).slice(0, MAX_HASHTAGS)); setHashtagsDirty(false) }
+  // Routed through the same resolver, so Suggest cannot overwrite a template's own five with
+  // the market bank's ranked set.
+  const suggestTags = () => { setHashtags(hashtagsForPost(overlayTemplate, market || post?.source?.market, propertyType || post?.source?.propertyType)); setHashtagsDirty(false) }
 
   // ── Synchronization engine ─────────────────────────────────────────────────────────────────
   // The overlay headline, the Instagram caption, and the hashtags are AUTO-GENERATED from metadata;
@@ -1101,7 +1130,10 @@ export default function PostEditor({ postId, from }: { postId: string; from?: st
     // `tpl`, not the overlayTemplate STATE: changeTemplate calls this before the state has settled,
     // and the caption's opener is now template-aware.
     if (!captionDirty) setCaption(buildCaption(meta, sourceContentId ?? undefined, tpl))
-    if (!hashtagsDirty) setHashtags(buildHashtags(meta.market, MAX_HASHTAGS, meta.propertyType))
+    // `tpl`, not the overlayTemplate STATE — changeTemplate calls this before the state has
+    // settled, which is what makes selecting T34 populate its five immediately, and what
+    // makes a market change re-resolve the two city tags without touching the three fixed ones.
+    if (!hashtagsDirty) setHashtags(hashtagsForPost(tpl, meta.market, meta.propertyType))
     // Overlay Detail is derived from the template + metadata — no state to set here.
   }
   /**
@@ -1124,9 +1156,15 @@ export default function PostEditor({ postId, from }: { postId: string; from?: st
   // template — the caption's first line is template-aware, so it must move with the selection.
   const changeTemplate = (tpl: OverlayTemplate) => {
     setOverlayTemplate(tpl)
-    const meta = metaOf()
-    if (!headlineDirty) setHeadline(buildTemplateHeadline(tpl, meta))
-    if (!captionDirty) setCaption(buildCaption(meta, sourceContentId ?? undefined, tpl))
+    // syncGenerated, NOT a second copy of its body.
+    //
+    // This used to inline the headline and caption updates and say nothing about hashtags, so a
+    // template that dictates its own tags changed the caption and left the hashtag field showing
+    // the market bank's. Every generated field is resolved in ONE place now, which is also what
+    // stops the next generated field from being forgotten here.
+    //
+    // `tpl` is passed explicitly because setOverlayTemplate has not settled yet.
+    syncGenerated(metaOf(), tpl)
   }
   // Overlay DETAIL — derived from the selected template + metadata (never manual).
   const overlayDetail = overlayMode === "generate" ? buildTemplateDetail(overlayTemplate, metaOf()) : ""
@@ -1725,7 +1763,7 @@ export default function PostEditor({ postId, from }: { postId: string; from?: st
                   inputClassName={`${control} mt-1`}
                   placeholder="Search existing property or type…"
                   onChange={(v) => { setPropertyName(v); setPlaceId(""); setAddress(null) }}
-                  onMatch={(m) => { setPropertyName(m.name); setPlaceId(m.placeId); setMarket((mk) => mk || detectMarket(m.address ?? "") || "") }}
+                  onMatch={(m) => { setPropertyName(m.name); setPlaceId(m.placeId); setMarket((mk) => marketAfterMatch({ current: mk, locked: !!mk, address: m.address })) }}
                   onClearMatch={() => { setPlaceId(""); setAddress(null) }}
                 />
               )}
